@@ -1,0 +1,397 @@
+% AIE 335 -- Term Project Proposal -- Deniz Efe Karacakaya (20240809007)
+% Compiles with pdfLaTeX, XeLaTeX or Tectonic. Local only: excluded from Git.
+\documentclass[10pt,a4paper]{article}
+
+% ---------------------------------------------------------------- engine-neutral fonts
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+\fi
+\usepackage[default]{sourcesanspro}
+\usepackage[scale=0.86]{sourcecodepro}
+\usepackage{amsmath}   % \text{} in the back-of-the-envelope table
+
+% ---------------------------------------------------------------- layout
+\usepackage[a4paper,top=13mm,bottom=13mm,left=15mm,right=15mm]{geometry}
+\usepackage{microtype}
+\usepackage[table]{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc,fit,backgrounds,shapes.multipart}
+\usepackage{tabularx,booktabs,array,colortbl}
+\usepackage{enumitem}
+\usepackage{fancyvrb}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\linespread{1.0}
+
+% ---------------------------------------------------------------- palette
+\definecolor{navy}{HTML}{1B2A4A}
+\definecolor{teal}{HTML}{0F7C8C}
+\definecolor{accent}{HTML}{D9731A}
+\definecolor{ink}{HTML}{22272E}
+\definecolor{mute}{HTML}{5B6573}
+\definecolor{wash}{HTML}{F3F6FA}
+\definecolor{line}{HTML}{C9D3E0}
+\definecolor{keep}{HTML}{1E7A4C}
+\definecolor{drop}{HTML}{B4382F}
+\color{ink}
+
+% ---------------------------------------------------------------- helpers
+\newcommand{\sect}[2]{%
+  \par\vspace{3pt}\noindent
+  {\color{teal}\bfseries\large #1}\hspace{2.2mm}{\color{navy}\bfseries\large #2}\par
+  \vspace{-5pt}{\color{line}\rule{\linewidth}{0.7pt}}\par\vspace{-2pt}}
+\newcommand{\lbl}[1]{{\color{navy}\bfseries #1}}
+\newcommand{\kp}{\leavevmode{\color{keep}\bfseries Keep}}
+\newcommand{\dr}{\leavevmode{\color{drop}\bfseries Drop}}
+\newcommand{\src}[1]{{\scriptsize\color{mute}[#1]}}
+\newcommand{\code}[1]{\texttt{#1}}
+\setlist{nosep,leftmargin=*,topsep=1pt}
+\renewcommand{\arraystretch}{1.08}
+\arrayrulecolor{line}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\thead}[1]{\leavevmode\rule[-0.7ex]{0pt}{2.7ex}\color{white}\bfseries #1}
+\newcommand{\headrow}{\rowcolor{navy}}
+
+\begin{document}
+
+% =====================================================================================
+% 1 TITLE
+% =====================================================================================
+\begin{tcolorbox}[enhanced,colback=navy,colframe=navy,arc=2mm,boxrule=0pt,
+  left=6mm,right=6mm,top=3.5mm,bottom=3.5mm]
+  {\color{teal!60!white}\bfseries\small 1\hspace{2mm}Title}\\[1.2mm]
+  {\color{white}\bfseries\fontsize{16.5}{20}\selectfont Financial Fraud and Unauthorized Transaction\\[0.6mm]
+   Complaint Monitoring: An End-to-End Data Pipeline}\\[2.5mm]
+  {\color{white!80!navy}\small
+  \begin{tabular}{@{}l@{\hspace{5mm}}l@{\hspace{5mm}}l@{}}
+    \textbf{Deniz Efe Karacakaya} & Student no.\ \textbf{20240809007} & AIE 335 -- Data Pipelines and Infrastructure \\
+    Term Project Proposal, 2026--2027 & Instructor: Dr.\ Erdin\c{c} T\"urk & Source: CFPB Consumer Complaint Database
+  \end{tabular}}
+\end{tcolorbox}
+
+% =====================================================================================
+% 2 SOURCE
+% =====================================================================================
+\sect{2}{Source}
+The U.S.\ Consumer Financial Protection Bureau (CFPB) publishes every consumer complaint about financial
+products that it forwards to a company. About 640 new complaints a day concern payment products, and many of
+them report scams, unauthorized transactions or charges the consumer did not make.
+
+\begin{tabularx}{\linewidth}{@{}>{\leavevmode\color{navy}\bfseries}p{27mm}L@{}}
+\toprule
+API & CFPB Consumer Complaint Database API, public REST, returns JSON \\
+Base URL & \url{https://www.consumerfinance.gov/data-research/consumer-complaints/search/api/v1/} \\
+Documentation & \url{https://cfpb.github.io/api/ccdb/} (API and field reference) \\
+Authentication & None: no key, no account, no credit card \\
+Pagination & \code{size} + \code{frm} (offset), or the stable cursor \code{search\_after} with \code{sort=created\_date\_asc}.
+  Every response reports the exact total (\code{hits.total}), which the R2 completeness check uses. \src{tested} \\
+Rate limit & Not documented, and no rate-limit headers were returned. Conservative policy: at most 1 request/s,
+  30 s timeouts, exponential backoff on 429/5xx, honouring \code{Retry-After}. \\
+Licence & Every response states \code{"license": "CC0"} (public domain), so storing and analysing the data is
+  permitted. Names, account numbers and contact details are never published; ZIP codes are masked by the CFPB. \\
+Change detection & A \code{date\_received} filter finds \emph{new} complaints, but there is \textbf{no \code{updated\_at}} field.
+  Existing complaints still change: 9,446 payment complaints were ``In progress'' on 10.11.2026, and 79 of them
+  were older than 90 days. \src{measured} \\
+\bottomrule
+\end{tabularx}
+
+\vspace{2pt}
+\lbl{R3 strategy.} The source cannot say exactly \emph{which} records changed, so I follow the course rule:
+\textbf{snapshots with deduplication}. A full snapshot of all 993k payment complaints every day (about 1,000
+requests and 640\,MB) would be wasteful. Instead, each daily run takes a \textbf{rolling 90-day window snapshot}
+and \textbf{upserts on \code{complaint\_id}}, changing a row only if its content hash differs. A \textbf{monthly
+full reconciliation snapshot} of the loaded period catches the rare changes to complaints older than 90 days;
+such changes are therefore detected at the next monthly reconciliation, not in every daily run. The \textbf{high-water mark}
+(latest \code{date\_received} loaded) advances only after loading and all quality checks pass, and
+\code{--since YYYY-MM-DD} reloads any earlier period (backfill). An unchanged rerun therefore inserts and
+updates 0 rows.
+
+\begin{tcolorbox}[enhanced,colback=wash,colframe=line,boxrule=0.5pt,arc=1.5mm,left=2mm,right=2mm,top=1mm,bottom=1mm,
+  title={\small\bfseries Proof that it works \hfill \normalfont\scriptsize executed 10.11.2026 -- HTTP 200, page 2 and cursor also verified},
+  coltitle=navy,colbacktitle=wash,titlerule=0pt,toptitle=0.5mm,bottomtitle=0mm]
+\begin{Verbatim}[fontsize=\scriptsize,commandchars=\\\{\}]
+GET .../search/api/v1/?product=Credit%20card&date_received_min=2026-10-01&size=3   \textcolor{teal}{-> hits.total = 3008}
+\{"complaint_id": "32206635", "date_received": "2026-11-08T05:01:45.000Z", "product": "Credit card",
+ "issue": "Problem with a purchase shown on your statement", "company": "NAVY FEDERAL CREDIT UNION",
+ "state": "VA", "company_response": "In progress", "timely": "Yes", "submitted_via": "Web", ...\}
+\end{Verbatim}
+\end{tcolorbox}
+
+% =====================================================================================
+% 3 USE CASE
+% =====================================================================================
+\sect{3}{Use case}
+\lbl{Stakeholder:} a \textbf{Fraud Operations Analyst at a retail bank}.
+\lbl{Decision:} which fraud types, payment products and regions to prioritise when tuning fraud-detection rules
+and staffing dispute handling, and how peer institutions resolve similar complaints. The data are consumer
+\emph{complaints}, not confirmed fraud cases: a transparent, rule-based \code{fraud\_category} derived from
+\code{issue} and \code{sub\_issue} marks complaints as fraud-related (e.g.\ ``Fraud or scam'', ``Transaction was
+not authorized''). It is an indicator, not a ground-truth label.
+
+\vspace{2pt}
+\begin{tcbraster}[raster columns=3,raster equal height,raster column skip=2.5mm,
+  enhanced,colback=white,colframe=teal,boxrule=0.6pt,arc=1.5mm,left=2mm,right=2mm,top=1mm,bottom=1mm,
+  fonttitle=\bfseries\small,coltitle=white,colbacktitle=teal,before upper=\raggedright]
+\begin{tcolorbox}[title={Q1 \;Trend}]\small
+How do fraud and unauthorized-transaction complaints evolve over time and across financial products?
+\end{tcolorbox}
+\begin{tcolorbox}[title={Q2 \;Hotspots}]\small
+Which companies and U.S.\ states have the highest fraud-related complaint volumes, and where is growth fastest?
+\end{tcolorbox}
+\begin{tcolorbox}[title={Q3 \;Resolution}]\small
+How do company responses (monetary relief, timely reply) vary across complaint categories and companies?
+\end{tcolorbox}
+\end{tcbraster}
+
+% =====================================================================================
+% 4 REQUIREMENTS
+% =====================================================================================
+\newpage
+\sect{4}{Requirements}
+{\small\renewcommand{\arraystretch}{1.0}
+\begin{tabularx}{\linewidth}{@{}>{\leavevmode\color{teal}\bfseries}p{6mm}L>{\leavevmode\color{teal}\bfseries}p{6mm}L@{}}
+\multicolumn{2}{@{}l}{\lbl{Functional}} & \multicolumn{2}{l@{}}{\lbl{Non-functional}} \\[-1pt]
+\midrule
+F1 & Extract every payment-product complaint in a date window; save each page unchanged in a dated raw zone
+     (\code{.tmp} then rename) with a manifest; fail if records saved $\neq$ \code{hits.total}. &
+N1 & \textbf{Reproducible:} runs from a clean clone with pinned dependencies. The README documents clean-clone
+     installation, configuration (\code{.env}) and run commands, and states which AI tools were used and for what.
+     GitHub Actions runs at least two pytest unit tests and the quality checks on a committed sample on every push,
+     without the live API or any secret. \\
+F2 & Publish each complaint to Kafka (key \code{complaint\_id}); the consumer writes to DuckDB and commits its
+     offset only after the database commit; malformed messages go to a dead-letter topic. &
+N2 & \textbf{Reliable:} retries with backoff on 429/5xx, 30\,s timeouts, $\leq$1 request/s; every task is safe
+     to rerun. \\
+F3 & Load incrementally and idempotently: a rerun without source changes inserts and updates 0 rows;
+     \code{--since} backfills. &
+N3 & \textbf{Efficient:} a daily run finishes in under 10 min and a 12-month backfill in under 30 min on a laptop. \\
+F4 & At least five quality checks (not null, unique key, valid dates, accepted values, freshness, count vs
+     manifest); a failure stops the pipeline with a non-zero exit code. &
+N4 & \textbf{Private and secure (KVKK):} the raw zone holds the unchanged API responses (incl.\ \code{zip\_code},
+     \code{tags}) only for its 14-day retention; DuckDB, Parquet and the marts keep only the fields marked Keep in
+     section 7; no personal data; secrets only in \code{.env}. \\
+F5 & Write partitioned Parquet, build a star schema, and answer Q1--Q3 with SQL. One query is run with
+     \code{EXPLAIN}; its plan will be inspected for whether the month filter prunes Parquet partitions and whether
+     filtering happens before aggregation. & & \\
+\bottomrule
+\end{tabularx}}
+
+% =====================================================================================
+% 5 DESIGN CHOICES
+% =====================================================================================
+\sect{5}{Design choices}
+{\small\renewcommand{\arraystretch}{1.0}
+\begin{tabularx}{\linewidth}{@{}>{\leavevmode\color{navy}\bfseries}p{30mm}L@{}}
+Batch ingestion & The source is a REST API that is polled and refreshed about once a day
+  (\code{\_meta.last\_updated}), and the analyst decides weekly or monthly. A \textbf{daily batch} is therefore
+  enough; the source itself cannot be streamed. \\
+Kafka (internal) & After extraction, each complaint travels as an \textbf{event} through Kafka. Producer and
+  consumer are decoupled, Kafka buffers records if loading is slow or down, and consumers can replay from any
+  offset. This gives near-real-time processing \emph{inside} the pipeline; it does not make the source real-time,
+  and it does not replace the raw zone or the incremental load. Replayed records are labelled as replays. \\
+ELT, not ETL & Raw responses are stored unchanged, loaded into DuckDB, and transformed there with SQL. Logic can
+  change and be re-run without calling the API again. \\
+DuckDB & An embedded, columnar analytical database: no server, fast SQL on a laptop, reads Parquet directly. \\
+Parquet by month & Columnar, compressed and typed. The partition key is the \textbf{received month}: every
+  question filters or groups by month, and about 20k rows per month gives well-sized files. Daily partitions
+  ($\approx$650 rows) or company partitions (929 values) would create many tiny files. \\
+Airflow & The course orchestrator: a scheduled DAG with task dependencies, retries and logs. It runs with Kafka
+  in one local Docker Compose setup. \\
+\bottomrule
+\end{tabularx}}
+
+\vspace{3pt}
+\lbl{Technology stack}\par\vspace{2pt}
+\begin{tikzpicture}[
+  tile/.style={draw=line,fill=white,rounded corners=1.2mm,minimum width=56.6mm,minimum height=8.2mm,
+               inner sep=1.1mm,align=left,text width=50mm,font=\small},
+  every node/.append style={execute at begin node={\spaceskip=0pt\xspaceskip=0pt}},
+  bar/.style={fill=#1,rounded corners=0.6mm,minimum width=1.6mm,minimum height=8.2mm,inner sep=0}]
+\def\tile#1#2#3#4#5{% x, y, colour, name, role
+  \node[tile,anchor=north west] at (#1,#2) {{\bfseries\color{navy}#4}\\[-1pt]{\footnotesize\color{mute}#5}};
+  \node[bar=#3,anchor=north west] at (#1,#2) {};}
+\tile{0}{0}{navy}{Python 3.12}{API extraction and pipeline logic}
+\tile{60.5mm}{0}{accent}{Apache Kafka}{Internal event transport and buffering}
+\tile{121mm}{0}{teal}{DuckDB}{Analytical database, incremental load}
+\tile{0}{-9.6mm}{teal}{Parquet}{Partitioned analytical storage}
+\tile{60.5mm}{-9.6mm}{teal}{SQL (DuckDB)}{Staging models, star schema, queries}
+\tile{121mm}{-9.6mm}{navy}{Apache Airflow}{Scheduling and orchestration (DAG)}
+\tile{0}{-19.2mm}{navy}{Docker Compose}{Local Kafka + Airflow environment}
+\tile{60.5mm}{-19.2mm}{mute}{pytest}{Unit and integration tests}
+\tile{121mm}{-19.2mm}{mute}{GitHub Actions}{CI on every push, sample data}
+\end{tikzpicture}
+
+% =====================================================================================
+% 6 BACK-OF-THE-ENVELOPE NUMBERS
+% =====================================================================================
+\sect{6}{Back-of-the-envelope numbers}
+{\small\renewcommand{\arraystretch}{1.0}
+\begin{tabularx}{\linewidth}{p{41mm}p{31mm}L}
+\headrow \thead{Quantity} & \thead{Estimate} & \thead{Basis} \\
+New complaints per day & $\approx$ 640 & 232,868 payment complaints Nov 2025--Oct 2026 \src{measured} $\div$ 365 \\
+Annual volume & $\approx$ 233,000 & same measurement (Oct 2026 alone: 20,187) \\
+Records per daily run & $\approx$ 58,000 & 90-day window $\times$ 640/day (window snapshot, mostly unchanged) \\
+Requests per daily run & 58 & $\lceil 58{,}000 / 1{,}000 \text{ per page} \rceil$; initial 12-month load: 233 \\
+Run time (extraction) & $\approx$ 3--4 min & 58 $\times$ (2.3\,s response \src{measured} + 1\,s pause); initial load $\approx$ 13 min \\
+Bytes per record & 644\,B raw, 534\,B event & raw page file $\div$ records; Kafka value = complaint fields only \src{measured} \\
+Raw zone per month & $\approx$ 1.1\,GB written & 30 runs $\times$ 58k $\times$ 644\,B; 14-day retention keeps $\approx$ 0.5\,GB on disk \\
+Kafka topic (7-day retention) & $\approx$ 250\,MB & 7 $\times$ 58k $\times$ 0.6\,kB \\
+DuckDB + Parquet, month 1 & $\approx$ 40\,MB + 25\,MB & $\approx$ 250k complaint rows = 12-month backfill (233k) + month-1 new complaints ($\approx$ 20k); window
+  re-snapshots update rows, they do not add them; sizes are estimates, to be measured \\
+\bottomrule
+\end{tabularx}}
+
+% =====================================================================================
+% 7 FIELDS
+% =====================================================================================
+\newpage
+\sect{7}{Fields}
+{\small The API returns 15 fields per complaint (inside \code{\_source}) plus a search envelope. The raw zone keeps
+everything unchanged; the table decides what enters DuckDB, Parquet and the marts.}\par\vspace{1pt}
+{\footnotesize\renewcommand{\arraystretch}{1.0}
+\begin{tabularx}{\linewidth}{>{\raggedright\ttfamily}p{39mm}p{8mm}L}
+\headrow \thead{\normalfont\bfseries Field} & \thead{} & \thead{Reason} \\
+complaint\_id & \kp & Business key, Kafka message key, upsert and uniqueness checks \\
+date\_received & \kp & High-water mark, partition key, date dimension (Q1, Q2) \\
+date\_sent\_to\_company & \kp & Days from receipt to the company (Q3) \\
+product, sub\_product & \kp & Scope filter and product dimension (Q1) \\
+issue, sub\_issue & \kp & Inputs to the rule-based \code{fraud\_category} (all questions) \\
+company & \kp & Company dimension (Q2, Q3); names an institution, not a person \\
+state & \kp & Geography dimension (Q2); too coarse to identify anyone \\
+company\_response & \kp & Resolution outcome (Q3); changes over time, which drives the upsert \\
+timely & \kp & Timely-response rate (Q3) \\
+submitted\_via & \kp & Complaint channel (Web, Referral, Phone, Postal mail) for drill-down \\
+zip\_code & \dr & Quasi-identifier; KVKK data minimisation, \code{state} is enough for Q2 \\
+tags & \dr & ``Older American'' / ``Servicemember'' reveal age and military status; not needed \\
+company\_public\_response & \dr & Optional preset statement by the company; answers no question \\
+\_id, \_index, \_score, sort & \dr & Search-engine envelope; \code{\_id} repeats \code{complaint\_id}, \code{sort} is only the cursor \\
+\_meta, hits.total & \dr & Kept in the run manifest (licence, freshness, completeness), not in tables \\
+\bottomrule
+\end{tabularx}}
+
+% =====================================================================================
+% 8 ARCHITECTURE
+% =====================================================================================
+\sect{8}{Architecture}
+\begin{center}
+\begin{tikzpicture}[
+  font=\small, >={Stealth[length=2.4mm]},
+  every node/.append style={execute at begin node={\spaceskip=0pt\xspaceskip=0pt}},
+  st/.style={draw=#1,fill=#1!7,rounded corners=1.4mm,line width=0.7pt,minimum width=36mm,minimum height=10.5mm,
+             text width=33mm,align=center,inner sep=1mm},
+  st/.default=navy,
+  ttl/.style={font=\small\bfseries\color{navy}},
+  tool/.style={font=\footnotesize\color{mute}},
+  flow/.style={->,line width=0.9pt,draw=navy},
+  lane/.style={font=\scriptsize\bfseries\color{mute},anchor=south west}]
+\def\stage#1#2#3#4#5{\node[st=#2] (#1) at #3 {{\small\bfseries\color{navy}#4}\\[-1pt]{\footnotesize\color{mute}#5}};}
+% row 1: ingestion (left to right)
+\stage{api}{navy}{(0,0)}{CFPB REST API}{public JSON source}
+\stage{ext}{navy}{(44mm,0)}{Python extractor}{paging, retries, rate limit}
+\stage{raw}{navy}{(88mm,0)}{Raw zone + manifest}{dated JSON, .tmp$\rightarrow$rename}
+\stage{prod}{accent}{(132mm,0)}{Kafka producer}{key = complaint\_id}
+% row 2: transport and load (right to left)
+\stage{topic}{accent}{(132mm,-14.5mm)}{Kafka topic}{cfpb-complaints (+ DLQ)}
+\stage{cons}{accent}{(88mm,-14.5mm)}{Python consumer}{commit offset after write}
+\stage{duck}{teal}{(44mm,-14.5mm)}{DuckDB load}{high-water mark, upsert}
+\stage{dq}{teal}{(0,-14.5mm)}{Quality checks}{$\geq$5 checks, exit $\neq$ 0}
+% row 3: store, model, serve (left to right)
+\stage{pq}{teal}{(0,-29mm)}{Parquet}{partitioned by month}
+\stage{stg}{teal}{(44mm,-29mm)}{SQL staging}{clean, typed views}
+\stage{mart}{teal}{(88mm,-29mm)}{Star schema marts}{fact + dimensions}
+\stage{serve}{navy}{(132mm,-29mm)}{Analytical queries}{Q1--Q3, EXPLAIN}
+\draw[flow] (api) -- (ext); \draw[flow] (ext) -- (raw); \draw[flow,draw=accent] (raw) -- (prod);
+\draw[flow,draw=accent] (prod) -- (topic); \draw[flow,draw=accent] (topic) -- (cons); \draw[flow] (cons) -- (duck);
+\draw[flow] (duck) -- (dq); \draw[flow] (dq) -- (pq); \draw[flow] (pq) -- (stg); \draw[flow] (stg) -- (mart);
+\draw[flow] (mart) -- (serve);
+% orchestration frame (Airflow) around the runtime pipeline
+\begin{scope}[on background layer]
+  \node[draw=navy,dashed,line width=0.7pt,rounded corners=2.5mm,fill=wash,inner xsep=3mm,inner ysep=3mm,
+        fit=(ext)(prod)(topic)(dq)(pq)(serve),yshift=2.2mm,inner ysep=5.2mm] (af) {};
+\end{scope}
+\node[anchor=south west,font=\footnotesize\bfseries,text=navy,fill=wash,inner sep=1mm] at ($(af.north west)+(4mm,-4.4mm)$)
+  {Apache Airflow -- daily DAG: extract $\rightarrow$ publish $\rightarrow$ consume $\rightarrow$ check $\rightarrow$ export $\rightarrow$ model $\rightarrow$ query \quad (retries, logs, one run at a time)};
+% CI layer (development time, not runtime)
+\node[draw=mute,fill=white,rounded corners=1.4mm,line width=0.6pt,anchor=north,minimum width=166mm,
+      text width=160mm,align=center,inner sep=1.6mm,font=\footnotesize]
+      (ci) at ($(af.south)+(0,-2.5mm)$)
+  {\textbf{\color{navy}Development \& CI (not a runtime stage):} \textbf{GitHub Actions} runs at least two \textbf{pytest} unit tests
+   and the \textbf{same quality checks} on a small committed sample on every push -- no live API, no secrets.
+   \textbf{Docker Compose} runs Kafka and Airflow locally.};
+\draw[->,dashed,line width=0.7pt,draw=mute] (ci.north -| dq.south) ++(0,0) -- ($(af.south -| dq.south)$);
+\end{tikzpicture}
+\end{center}
+
+\vspace{-4pt}
+{\small Airflow starts the run: the extractor pages through the API and stores the original responses with a
+manifest; the producer turns each complaint into a Kafka event; the consumer upserts events into DuckDB. Only
+after the quality checks pass does the high-water mark move forward and the data reach Parquet, the SQL models
+and the analyst's queries. Orange marks the event-driven part of the pipeline.}
+
+\vspace{1pt}
+\begin{minipage}[t]{0.63\linewidth}
+\lbl{Star schema} {\small\color{mute}(grain: one complaint, in its latest state)}\par\vspace{2pt}
+\begin{tikzpicture}[
+  tb/.style={rectangle split,rectangle split parts=2,draw=#1,line width=0.6pt,rounded corners=1mm,
+             rectangle split part fill={#1,white},font=\scriptsize,align=left,inner sep=1.1mm,text width=29mm},
+  rel/.style={line width=0.7pt,draw=mute}]
+\node[tb=accent,text width=32mm] (f) at (0,0)
+  {\textcolor{white}{\bfseries fact\_complaint}
+   \nodepart{two}complaint\_id (PK)\\ date\_key, company\_key,\\ product\_issue\_key, geo\_key (FK)\\
+   company\_response,\newline submitted\_via\\ \textbf{measures:} complaint\_count,\\ monetary\_relief, timely\_reply,\\ days\_to\_company};
+\node[tb=navy,anchor=north east] (d1) at ($(f.north west)+(-7mm,2mm)$)
+  {\textcolor{white}{\bfseries dim\_date}\nodepart{two}date\_key (PK), date,\\ month, quarter, year, weekday};
+\node[tb=navy,anchor=south east] (d2) at ($(f.south west)+(-7mm,-2mm)$)
+  {\textcolor{white}{\bfseries dim\_company}\nodepart{two}company\_key (PK),\\ company\_name};
+\node[tb=navy,anchor=north west] (d3) at ($(f.north east)+(7mm,2mm)$)
+  {\textcolor{white}{\bfseries dim\_product\_issue}\nodepart{two}product\_issue\_key (PK),\\ product, sub\_product,\\ issue, sub\_issue,\\ fraud\_category (derived)};
+\node[tb=navy,anchor=south west] (d4) at ($(f.south east)+(7mm,-2mm)$)
+  {\textcolor{white}{\bfseries dim\_geography}\nodepart{two}geo\_key (PK), state,\\ census\_region (derived)};
+\draw[rel] (d1.east) -- (f.west |- d1.east); \draw[rel] (d2.east) -- (f.west |- d2.east);
+\draw[rel] (d3.west) -- (f.east |- d3.west); \draw[rel] (d4.west) -- (f.east |- d4.west);
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.34\linewidth}
+\small\raggedright
+\lbl{How the model answers the questions}\par\vspace{1pt}
+\begin{itemize}
+\item[\textcolor{teal}{\textbf{Q1}}] fact $\times$ \code{dim\_date} $\times$ \code{dim\_product\_issue}
+\item[\textcolor{teal}{\textbf{Q2}}] fact $\times$ \code{dim\_company}, \code{dim\_geography}, by month
+\item[\textcolor{teal}{\textbf{Q3}}] \code{monetary\_relief}, \code{timely\_reply} by \code{fraud\_category} and company
+\end{itemize}
+\vspace{2pt}
+{\footnotesize\color{mute}Derived attributes come only from verified fields (\code{fraud\_category} from issue
+and sub-issue; \code{census\_region} from a public state-to-region table).}
+\end{minipage}
+
+% =====================================================================================
+% 9 RISKS
+% =====================================================================================
+\sect{9}{Risks}
+{\small\renewcommand{\arraystretch}{1.0}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{64mm}L}
+\headrow \thead{Risk} & \thead{Mitigation} \\
+\textbf{No update timestamp:} changed complaints could be missed or loaded twice. &
+  Rolling 90-day window snapshot + upsert by \code{complaint\_id} and content hash; monthly full reconciliation;
+  a test proves that a second run changes 0 rows. \\
+\textbf{API limits and outages:} the rate limit is undocumented; 429/5xx errors or schema changes break runs. &
+  $\leq$1 request/s, timeouts, exponential backoff with \code{Retry-After}, Airflow task retries; schema and
+  accepted-value checks fail loudly; the raw zone allows reprocessing without new API calls. \\
+\textbf{Duplicate Kafka deliveries}, or a consumer crash between the database write and the offset commit. &
+  Idempotent producer (\code{enable.idempotence=true} with \code{acks=all}); offsets committed only after the DuckDB commit; idempotent upserts;
+  dead-letter topic; a test that kills and restarts the consumer. \\
+\textbf{Complaints are a proxy, not fraud truth:} not a sample, no labels, volume follows company size. &
+  \code{fraud\_category} documented as an indicator; results reported as shares and trends, with this caveat in
+  the README. \\
+\textbf{Schedule:} Kafka and Airflow could delay the 3 December extraction check. &
+  Build order R1--R2 first (raw zone works without Kafka), then DuckDB/R3--R4 and CI, then Kafka, Parquet, models
+  and Airflow as they are taught. \\
+\bottomrule
+\end{tabularx}}
+
+\end{document}
