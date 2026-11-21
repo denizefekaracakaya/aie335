@@ -1,0 +1,22 @@
+{
+  "data": {
+    "asset": {
+      "id": "a3204a33-55b2-40c3-b543-a54a1b9c798a",
+      "name": "products"
+    },
+    "batch_definition": {
+      "id": "2e1503cb-c09a-4a32-be68-cb0d50bc1ffc",
+      "name": "one_category"
+    },
+    "datasource": {
+      "id": "a4dbbf16-b4ce-47ad-afa7-bfc0abf7a8c6",
+      "name": "shop"
+    }
+  },
+  "id": "46cb0f76-b303-4292-8e6f-f383e739cddf",
+  "name": "products_validation",
+  "suite": {
+    "id": "6f3f59a7-36b8-462d-81bc-bc372e69ce3c",
+    "name": "products_suite"
+  }
+}

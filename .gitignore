@@ -7,3 +7,11 @@ output/
 *.duckdb
 *.duckdb.wal
 __pycache__/
+lab03/data/
+lab03/raw/
+lab05/terraform/.terraform/
+*.tfstate
+*.tfstate.backup
+lab04/raw/
+lab04/*.log
+lab04/checkpoint.json

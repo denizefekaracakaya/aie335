@@ -1,0 +1,17 @@
+# Lab 05 - continuous integration: GitHub runs the tests of lab05 at every push.
+name: lab05
+
+on: [push, pull_request]                    # when: every push, every pull request
+
+jobs:
+  test:
+    runs-on: ubuntu-latest                  # a fresh Ubuntu machine, every time: a clean clone
+    steps:
+      - uses: actions/checkout@v4           # 1. get the repository
+      - uses: actions/setup-python@v5       # 2. the same Python as on your laptop
+        with:
+          python-version: "3.12"
+      - name: Install the libraries the tests need
+        run: pip install -r lab05/requirements-ci.txt
+      - name: Run the tests
+        run: python -m pytest lab05/tests -v
