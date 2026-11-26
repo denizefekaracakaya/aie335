@@ -1,0 +1,5 @@
+packages:
+  - package: dbt-labs/dbt_utils      # generate_surrogate_key and more
+    version: 1.4.1
+  - package: godatadriven/dbt_date   # get_date_dimension and more
+    version: 0.21.0

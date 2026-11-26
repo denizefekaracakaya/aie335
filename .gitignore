@@ -15,3 +15,5 @@ lab05/terraform/.terraform/
 lab04/raw/
 lab04/*.log
 lab04/checkpoint.json
+lab07/logs/
+lab07/classicmodels.sql

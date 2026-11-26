@@ -1,0 +1,34 @@
+# ✏️ YOUR TURN: 1 place to fill in, marked TODO 1. Then run the cell.
+name: 'classicmodels_modeling'
+version: '1.0.0'
+
+vars:                                                # values the models read with {{ var("...") }}
+  source_schema: classicmodels                       # the schema of the source tables
+  star_schema: classicmodels_star_schema             # the schema the star schema is built into
+  surrogate_key_treat_nulls_as_empty_strings: true   # generate_surrogate_key: a NULL is hashed like ''
+  "dbt_date:time_zone": "America/Los_Angeles"        # the time zone dbt_date works in
+
+profile: 'classicmodels_modeling'    # the connection to use, from ~/.dbt/profiles.yml
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:                       # what `dbt clean` removes
+  - "target"
+  - "dbt_packages"
+
+flags:
+  send_anonymous_usage_stats: false  # dbt sends no usage data
+
+models:
+  classicmodels_modeling:
+    star_schema:
+      +materialized: table           # the star schema: real tables
+      +schema: star_schema           # built into classicmodels_star_schema
+    obt:
+      +materialized: table           # the One Big Table: a real table too
+      +schema: obt                    # ✏️ TODO 1: the custom schema, so that dbt builds into classicmodels_obt
