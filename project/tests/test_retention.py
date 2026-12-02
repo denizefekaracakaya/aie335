@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
+import shutil
 from datetime import datetime, timezone
 
 import pytest
@@ -66,18 +68,21 @@ def test_dry_run_changes_nothing(raw):
     assert tree(raw) == before
 
 
-def test_execute_compresses_verifies_and_keeps_manifests(raw):
+def test_execute_compresses_verifies_and_keeps_manifests(raw, tmp_path):
+    backup = tmp_path / "backup"
+    shutil.copytree(raw, backup)  # the independent copy the deletion phase verifies against
     manifests_before = {p: p.read_bytes() for p in raw.rglob("manifest.json")}
-    plans = plan_retention(raw, {"20261210T000000Z"}, NOW)
-    execute_plan(raw, plans, NOW)
+    execute_plan(raw, plan_retention(raw, {"20261210T000000Z"}, NOW), NOW)  # phase 1: compress only
+    old = next(raw.glob("*/run_id=20261201T000000Z"))
+    assert len(list(old.glob("page_*.json"))) == 3  # the compress phase never deletes
     run = next(raw.glob("*/run_id=20261222T000000Z"))
     assert sorted(p.name for p in run.iterdir()) == [
         "manifest.json", "page_00001.json.gz", "page_00002.json.gz", "page_00003.json.gz"]
     m = Manifest.read(run / "manifest.json")
     for page in m.pages:  # gzip content == original bytes recorded in the manifest
-        import hashlib
         assert hashlib.sha256(gzip.decompress((run / (page.file + ".gz")).read_bytes())).hexdigest() == page.sha256
-    old = next(raw.glob("*/run_id=20261201T000000Z"))
+    # phase 2: delete only, after verifying the backup
+    execute_plan(raw, plan_retention(raw, {"20261210T000000Z"}, NOW), NOW, action="delete", backup_dir=backup)
     assert [p.name for p in old.iterdir()] == ["manifest.json"]
     protected = next(raw.glob("*/run_id=20261210T000000Z"))
     assert len(list(protected.glob("page_*.json"))) == 3  # untouched
@@ -85,16 +90,24 @@ def test_execute_compresses_verifies_and_keeps_manifests(raw):
     assert len(list(stale_running.glob("page_*.json"))) == 3
     assert {p: p.read_bytes() for p in raw.rglob("manifest.json")} == manifests_before
     log = [json.loads(line) for line in (raw / LOG_NAME).read_text().splitlines()]
-    assert sorted(e["run_id"] for e in log) == [
+    assert sorted(e["run_id"] for e in log if e["action"] in ("compress_run", "delete_run_pages")) == [
         "20261201T000000Z", "20261205T000000Z", "20261222T000000Z", "20261225T000000Z"]
+    assert all(e["result"] in ("verified", "deleted", "success") for e in log)
+    pages = [e for e in log if e["action"] == "compress_page"]
+    assert len(pages) == 6 and all(e["sha256"] and e["original_bytes"] > 0 and e["compressed_bytes"] > 0
+                                   for e in pages)
 
 
-def test_execute_is_idempotent(raw):
+def test_execute_is_idempotent(raw, tmp_path):
+    backup = tmp_path / "backup"
+    shutil.copytree(raw, backup)
     execute_plan(raw, plan_retention(raw, {"20261210T000000Z"}, NOW), NOW)
+    execute_plan(raw, plan_retention(raw, {"20261210T000000Z"}, NOW), NOW, action="delete", backup_dir=backup)
     after_first = tree(raw)
     second = plan_retention(raw, {"20261210T000000Z"}, NOW)
     assert all(p.decision == "keep" for p in second)
     execute_plan(raw, second, NOW)
+    execute_plan(raw, second, NOW, action="delete", backup_dir=backup)
     assert tree(raw) == after_first
 
 
