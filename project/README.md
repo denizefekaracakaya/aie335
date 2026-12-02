@@ -122,7 +122,8 @@ build_marts → validate_analytics → retention_dry_run; daily 18:00 UTC, `catc
   `{"extract_mode": "reuse"}` (uses the newest successful raw snapshot; ~20 s).
 * CLI alternative: `docker compose exec airflow airflow dags trigger cfpb_complaint_pipeline --conf '{"extract_mode": "reuse"}'`
 * DAG tests in the container: `docker compose exec airflow python -m pytest /opt/project/orchestration/tests -q`
-  (needs `pip install pytest` in the container once).
+  (needs `pip install pytest` in the container once). They must also pass without an Airflow
+  metadata database, as in CI: add `-e AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=sqlite:////tmp/empty.db`.
 * Stop: `docker compose down` (add `-v` to also delete Airflow's metadata and logs).
 
 ## 10. Testing and CI

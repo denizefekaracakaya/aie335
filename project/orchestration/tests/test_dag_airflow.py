@@ -1,6 +1,13 @@
 """DAG tests that need Apache Airflow (run in the Airflow container and in the CI `airflow-dag` job).
 
     docker compose exec airflow python -m pytest /opt/project/orchestration/tests -q
+
+These tests must NOT depend on Airflow's metadata database: the CI runner has none (no
+`airflow db migrate`). The DAG is therefore taken from the parsed DagBag (`bag.dags`), never
+via `DagBag.get_dag()`, which in Airflow 3.4 queries the metadata DB (`no such table: dag`).
+Check with an empty database:
+
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=sqlite:////tmp/empty.db python -m pytest orchestration/tests -q
 """
 
 from __future__ import annotations
@@ -26,7 +33,10 @@ ORDER = ["extract_snapshot", "validate_manifest", "load_duckdb", "run_quality_ch
 def dag():
     bag = DagBag(dag_folder=str(DAG_DIR))
     assert bag.import_errors == {}, bag.import_errors
-    return bag.get_dag(DAG_ID)
+    # Parsed DAGs only - no metadata DB access (see the module docstring).
+    if DAG_ID not in bag.dags:
+        pytest.fail(f"DAG {DAG_ID!r} not found in {DAG_DIR}; parsed DAGs: {sorted(bag.dags)}")
+    return bag.dags[DAG_ID]
 
 
 def test_dag_imports_without_errors(dag):
