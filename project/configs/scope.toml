@@ -1,0 +1,29 @@
+# Project dataset scope (R3). Every run extracts a FULL snapshot of this scope.
+#
+# Why this scope (measured against the live API on 2026-12-01, see docs/API_RESEARCH.md):
+#   - The four payment products below hold the fraud / unauthorized-transaction issues the
+#     stakeholder cares about ("Fraud or scam", "Unauthorized transactions or other
+#     transaction problem", "Problem with a purchase shown on your statement", ...).
+#   - 2025-12-01 .. 2026-11-30 = 234,917 complaints = ~235 requests of 1,000 records,
+#     about 11 minutes at <= 1 request/s. The snapshot grows by ~20k complaints per month.
+#   - Credit reporting (6.7M complaints in the same 12 months) and debt collection are
+#     deliberately excluded: they are not payment fraud and would make a full snapshot
+#     infeasible on a laptop.
+
+name = "payment_products_since_2025_12"
+
+# date_received lower bound (inclusive). Fixed, so the scope is reproducible.
+start_date = "2025-12-01"
+
+# Upper bound: the last complete UTC day before the run (yesterday), unless --until is given.
+# The live API treats date_received_max as INCLUSIVE (measured), although its OpenAPI spec
+# describes it as exclusive. The loader re-checks the received-date range of every record.
+
+# Exact CFPB product names (case-sensitive). An unknown name silently returns 0 records,
+# so the extractor refuses to finish a run whose expected total is 0.
+products = [
+    "Credit card",
+    "Checking or savings account",
+    "Money transfer, virtual currency, or money service",
+    "Prepaid card",
+]

@@ -1,0 +1,462 @@
+=== EXPLAIN Q3 (marts) ===
+┌───────────────────────────┐
+│          ORDER_BY         │
+│    ────────────────────   │
+│          #13 ASC          │
+│          #14 ASC          │
+│          #15 ASC          │
+│sum(f.complaint_count) DESC│
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│  fraud_indicator_category │
+│          product          │
+│         complaints        │
+│  closed_with_explanation  │
+│closed_with_monetary_relief│
+│closed_with_non_monetary_re│
+│            lief           │
+│        in_progress        │
+│     untimely_response     │
+│  monetary_relief_rate_pct │
+│    any_relief_rate_pct    │
+│  timely_response_rate_pct │
+│avg_days_received_to_compan│
+│             y             │
+│p90_days_received_to_compan│
+│             y             │
+│         GROUPING(p        │
+│ .fraud_indicator_category)│
+│  fraud_indicator_category │
+│    GROUPING(p.product)    │
+│                           │
+│          ~4 rows          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│  fraud_indicator_category │
+│    GROUPING(p.product)    │
+│          product          │
+│         complaints        │
+│  closed_with_explanation  │
+│closed_with_monetary_relief│
+│closed_with_non_monetary_re│
+│            lief           │
+│        in_progress        │
+│     untimely_response     │
+│ count_star() FILTER (WHERE│
+│    has_monetary_relief)   │
+│     CAST(CASE  WHEN (     │
+│   (count_star() FILTER    │
+│ (WHERE (NOT is_in_progress│
+│ )) = 0)) THEN (NULL) ELSE │
+│    count_star() FILTER    │
+│ (WHERE (NOT is_in_progress│
+│     )) END AS DOUBLE)     │
+│ count_star() FILTER (WHERE│
+│       has_any_relief)     │
+│ count_star() FILTER (WHERE│
+│     is_timely_response)   │
+│        count_star()       │
+│    avg(days_to_company)   │
+│p90_days_received_to_compan│
+│             y             │
+│         GROUPING(p        │
+│ .fraud_indicator_category)│
+│    GROUPING(p.product)    │
+│                           │
+│          ~4 rows          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│       HASH_GROUP_BY       │
+│    ────────────────────   │
+│          Groups:          │
+│             #0            │
+│             #1            │
+│                           │
+│        Aggregates:        │
+│          sum(#2)          │
+│ count_star() FILTER (WHERE│
+│       #3) Filter: #3      │
+│ count_star() FILTER (WHERE│
+│       #4) Filter: #4      │
+│ count_star() FILTER (WHERE│
+│       #5) Filter: #5      │
+│ count_star() FILTER (WHERE│
+│       #6) Filter: #6      │
+│ count_star() FILTER (WHERE│
+│       #7) Filter: #7      │
+│ count_star() FILTER (WHERE│
+│       #8) Filter: #8      │
+│ count_star() FILTER (WHERE│
+│       #9) Filter: #9      │
+│ count_star() FILTER (WHERE│
+│      #10) Filter: #10     │
+│ count_star() FILTER (WHERE│
+│      #11) Filter: #11     │
+│        count_star()       │
+│          avg(#12)         │
+│     quantile_disc(#13)    │
+│                           │
+│          ~4 rows          │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│  fraud_indicator_category │
+│          product          │
+│      complaint_count      │
+│    (company_response =    │
+│ 'Closed with explanation')│
+│    (company_response =    │
+│   'Closed with monetary   │
+│          relief')         │
+│    (company_response =    │
+│ 'Closed with non-monetary │
+│          relief')         │
+│  (company_response = 'In  │
+│         progress')        │
+│    (company_response =    │
+│    'Untimely response')   │
+│    has_monetary_relief    │
+│    (NOT is_in_progress)   │
+│       has_any_relief      │
+│     is_timely_response    │
+│      days_to_company      │
+│      days_to_company      │
+│                           │
+│       ~227,798 rows       │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         HASH_JOIN         │
+│    ────────────────────   │
+│      Join Type: INNER     │
+│                           │
+│        Conditions:        ├──────────────┐
+│    product_issue_key =    │              │
+│      product_issue_key    │              │
+│                           │              │
+│       ~227,798 rows       │              │
+└─────────────┬─────────────┘              │
+┌─────────────┴─────────────┐┌─────────────┴─────────────┐
+│          SEQ_SCAN         ││          SEQ_SCAN         │
+│    ────────────────────   ││    ────────────────────   │
+│           Table:          ││           Table:          │
+│ cfpb.marts.fact_complaint ││         cfpb.marts        │
+│                           ││     .dim_product_issue    │
+│   Type: Sequential Scan   ││                           │
+│                           ││   Type: Sequential Scan   │
+│        Projections:       ││                           │
+│     product_issue_key     ││        Projections:       │
+│      complaint_count      ││     product_issue_key     │
+│      company_response     ││  fraud_indicator_category │
+│    has_monetary_relief    ││          product          │
+│       is_in_progress      ││                           │
+│       has_any_relief      ││                           │
+│     is_timely_response    ││                           │
+│      days_to_company      ││                           │
+│                           ││                           │
+│       ~234,917 rows       ││         ~384 rows         │
+└───────────────────────────┘└───────────────────────────┘
+
+=== EXPLAIN ANALYZE Q3 (marts) ===
+┌─────────────────────────────────────┐
+│┌───────────────────────────────────┐│
+││    Query Profiling Information    ││
+│└───────────────────────────────────┘│
+└─────────────────────────────────────┘
+EXPLAIN ANALYZE -- Q3  Company response behaviour and timely-response rates by complaint category -- Stakeholder : Bank Fraud Operations Analyst -- Question    : How do company responses and timely-response rates differ across complaint --               categories (fraud indicator) and products? -- Reads       : marts.fact_complaint, marts.dim_product_issue -- Grain (out) : GROUPING SETS: category x product, category subtotal, grand total -- Notes       : * company_response is how the company CLOSED the complaint as reported to the CFPB; --                 "monetary relief" does not mean fraud was confirmed, and the AMOUNT is not published. --               * relief rates use closed complaints only (In progress excluded from the denominator). --               * days_to_company = days from CFPB receipt to referral to the company. It is NOT the --                 company's resolution time: the source has no company-response date. SELECT     coalesce(p.fraud_indicator_category, 'ALL CATEGORIES')                         AS fraud_indicator_category,     CASE WHEN grouping(p.product) = 1 THEN 'ALL PRODUCTS' ELSE p.product END         AS product,     sum(f.complaint_count)                                                          AS complaints,     count(*) FILTER (WHERE f.company_response = 'Closed with explanation')         AS closed_with_explanation,     count(*) FILTER (WHERE f.company_response = 'Closed with monetary relief')     AS closed_with_monetary_relief,     count(*) FILTER (WHERE f.company_response = 'Closed with non-monetary relief') AS closed_with_non_monetary_relief,     count(*) FILTER (WHERE f.company_response = 'In progress')                     AS in_progress,     count(*) FILTER (WHERE f.company_response = 'Untimely response')               AS untimely_response,     round(100.0 * count(*) FILTER (WHERE f.has_monetary_relief)           / nullif(count(*) FILTER (WHERE NOT f.is_in_progress), 0), 1)            AS monetary_relief_rate_pct,     round(100.0 * count(*) FILTER (WHERE f.has_any_relief)           / nullif(count(*) FILTER (WHERE NOT f.is_in_progress), 0), 1)            AS any_relief_rate_pct,     round(100.0 * count(*) FILTER (WHERE f.is_timely_response) / count(*), 1)      AS timely_response_rate_pct,     round(avg(f.days_to_company), 2)                                               AS avg_days_received_to_company,     quantile_disc(f.days_to_company, 0.9)                                          AS p90_days_received_to_company FROM marts.fact_complaint f JOIN marts.dim_product_issue p ON p.product_issue_key = f.product_issue_key GROUP BY GROUPING SETS ((p.fraud_indicator_category, p.product), (p.fraud_indicator_category), ()) ORDER BY grouping(p.fraud_indicator_category), p.fraud_indicator_category, grouping(p.product), complaints DESC; 
+┌────────────────────────────────────────────────┐
+│┌──────────────────────────────────────────────┐│
+││              Total Time: 0.0529s             ││
+│└──────────────────────────────────────────────┘│
+└────────────────────────────────────────────────┘
+┌───────────────────────────┐
+│           QUERY           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│      EXPLAIN_ANALYZE      │
+│    ────────────────────   │
+│                           │
+│           0 rows          │
+│           0.00s           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│          ORDER_BY         │
+│    ────────────────────   │
+│          #13 ASC          │
+│          #14 ASC          │
+│          #15 ASC          │
+│sum(f.complaint_count) DESC│
+│                           │
+│                           │
+│                           │
+│          17 rows          │
+│           0.01s           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│  fraud_indicator_category │
+│          product          │
+│         complaints        │
+│  closed_with_explanation  │
+│closed_with_monetary_relief│
+│closed_with_non_monetary_re│
+│            lief           │
+│        in_progress        │
+│     untimely_response     │
+│  monetary_relief_rate_pct │
+│    any_relief_rate_pct    │
+│  timely_response_rate_pct │
+│avg_days_received_to_compan│
+│             y             │
+│p90_days_received_to_compan│
+│             y             │
+│         GROUPING(p        │
+│ .fraud_indicator_category)│
+│  fraud_indicator_category │
+│    GROUPING(p.product)    │
+│                           │
+│                           │
+│                           │
+│          17 rows          │
+│           0.00s           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│  fraud_indicator_category │
+│    GROUPING(p.product)    │
+│          product          │
+│         complaints        │
+│  closed_with_explanation  │
+│closed_with_monetary_relief│
+│closed_with_non_monetary_re│
+│            lief           │
+│        in_progress        │
+│     untimely_response     │
+│ count_star() FILTER (WHERE│
+│    has_monetary_relief)   │
+│     CAST(CASE  WHEN (     │
+│   (count_star() FILTER    │
+│ (WHERE (NOT is_in_progress│
+│ )) = 0)) THEN (NULL) ELSE │
+│    count_star() FILTER    │
+│ (WHERE (NOT is_in_progress│
+│     )) END AS DOUBLE)     │
+│ count_star() FILTER (WHERE│
+│       has_any_relief)     │
+│ count_star() FILTER (WHERE│
+│     is_timely_response)   │
+│        count_star()       │
+│    avg(days_to_company)   │
+│p90_days_received_to_compan│
+│             y             │
+│         GROUPING(p        │
+│ .fraud_indicator_category)│
+│    GROUPING(p.product)    │
+│                           │
+│                           │
+│                           │
+│          17 rows          │
+│           0.00s           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│       HASH_GROUP_BY       │
+│    ────────────────────   │
+│          Groups:          │
+│             #0            │
+│             #1            │
+│                           │
+│        Aggregates:        │
+│          sum(#2)          │
+│ count_star() FILTER (WHERE│
+│       #3) Filter: #3      │
+│ count_star() FILTER (WHERE│
+│       #4) Filter: #4      │
+│ count_star() FILTER (WHERE│
+│       #5) Filter: #5      │
+│ count_star() FILTER (WHERE│
+│       #6) Filter: #6      │
+│ count_star() FILTER (WHERE│
+│       #7) Filter: #7      │
+│ count_star() FILTER (WHERE│
+│       #8) Filter: #8      │
+│ count_star() FILTER (WHERE│
+│       #9) Filter: #9      │
+│ count_star() FILTER (WHERE│
+│      #10) Filter: #10     │
+│ count_star() FILTER (WHERE│
+│      #11) Filter: #11     │
+│        count_star()       │
+│          avg(#12)         │
+│     quantile_disc(#13)    │
+│                           │
+│                           │
+│                           │
+│          17 rows          │
+│           0.12s           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│  fraud_indicator_category │
+│          product          │
+│      complaint_count      │
+│    (company_response =    │
+│ 'Closed with explanation')│
+│    (company_response =    │
+│   'Closed with monetary   │
+│          relief')         │
+│    (company_response =    │
+│ 'Closed with non-monetary │
+│          relief')         │
+│  (company_response = 'In  │
+│         progress')        │
+│    (company_response =    │
+│    'Untimely response')   │
+│    has_monetary_relief    │
+│    (NOT is_in_progress)   │
+│       has_any_relief      │
+│     is_timely_response    │
+│      days_to_company      │
+│      days_to_company      │
+│                           │
+│                           │
+│                           │
+│        234,917 rows       │
+│           0.01s           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         HASH_JOIN         │
+│    ────────────────────   │
+│      Join Type: INNER     │
+│                           │
+│        Conditions:        │
+│    product_issue_key =    │
+│      product_issue_key    ├──────────────┐
+│                           │              │
+│                           │              │
+│                           │              │
+│        234,917 rows       │              │
+│           0.00s           │              │
+└─────────────┬─────────────┘              │
+┌─────────────┴─────────────┐┌─────────────┴─────────────┐
+│         TABLE_SCAN        ││         TABLE_SCAN        │
+│    ────────────────────   ││    ────────────────────   │
+│           Table:          ││           Table:          │
+│ cfpb.marts.fact_complaint ││         cfpb.marts        │
+│                           ││     .dim_product_issue    │
+│   Type: Sequential Scan   ││                           │
+│                           ││   Type: Sequential Scan   │
+│        Projections:       ││                           │
+│     product_issue_key     ││        Projections:       │
+│      complaint_count      ││     product_issue_key     │
+│      company_response     ││  fraud_indicator_category │
+│    has_monetary_relief    ││          product          │
+│       is_in_progress      ││                           │
+│       has_any_relief      ││                           │
+│     is_timely_response    ││                           │
+│      days_to_company      ││                           │
+│                           ││           0.00s           │
+│      Dynamic Filters:     ││                           │
+│         optional:         ││                           │
+│  product_issue_key>=1 AND ││                           │
+│          optional:        ││                           │
+│   product_issue_key<=384  ││                           │
+│                           ││                           │
+│                           ││                           │
+│                           ││                           │
+│        234,917 rows       ││          384 rows         │
+│           0.00s           ││          (0.00s)          │
+└───────────────────────────┘└───────────────────────────┘
+
+=== EXPLAIN ANALYZE, Parquet with a received_month filter ===
+SELECT product, count(*) AS complaints
+FROM read_parquet('<project>/data/parquet/complaints/versions/20261202T001944983665Z-eb0a96bebd90/received_month=*/*.parquet', hive_partitioning = true)
+WHERE received_month = '2026-10' AND issue = 'Fraud or scam'
+GROUP BY product
+┌─────────────────────────────────────┐
+│┌───────────────────────────────────┐│
+││    Query Profiling Information    ││
+│└───────────────────────────────────┘│
+└─────────────────────────────────────┘
+EXPLAIN ANALYZE SELECT product, count(*) AS complaints FROM read_parquet('<project>/data/parquet/complaints/versions/20261202T001944983665Z-eb0a96bebd90/received_month=*/*.parquet', hive_partitioning = true) WHERE received_month = '2026-10' AND issue = 'Fraud or scam' GROUP BY product
+┌────────────────────────────────────────────────┐
+│┌──────────────────────────────────────────────┐│
+││              Total Time: 0.0041s             ││
+│└──────────────────────────────────────────────┘│
+└────────────────────────────────────────────────┘
+┌───────────────────────────┐
+│           QUERY           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│      EXPLAIN_ANALYZE      │
+│    ────────────────────   │
+│                           │
+│           0 rows          │
+│           0.00s           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│       HASH_GROUP_BY       │
+│    ────────────────────   │
+│         Groups: #0        │
+│                           │
+│        Aggregates:        │
+│        count_star()       │
+│                           │
+│                           │
+│                           │
+│           1 row           │
+│           0.00s           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         PROJECTION        │
+│    ────────────────────   │
+│          product          │
+│                           │
+│                           │
+│                           │
+│         1,057 rows        │
+│           0.00s           │
+└─────────────┬─────────────┘
+┌─────────────┴─────────────┐
+│         TABLE_SCAN        │
+│    ────────────────────   │
+│         Function:         │
+│        READ_PARQUET       │
+│                           │
+│    Projections: product   │
+│                           │
+│          Filters:         │
+│   issue='Fraud or scam'   │
+│                           │
+│       File Filters:       │
+│ (received_month = '2026-10│
+│             ')            │
+│                           │
+│    Scanning Files: 1/12   │
+│    Total Files Read: 1    │
+│                           │
+│        Filename(s):       │
+│   <home>\Desktop     │
+│  \data-eng\aie335\project │
+│  \data\parquet\complaints │
+│         \versions         │
+│  \20261202T001944983665Z  │
+│       -eb0a96bebd90       │
+│  \received_month=2026-10  │
+│     \part-000.parquet     │
+│                           │
+│                           │
+│                           │
+│         1,057 rows        │
+│           0.00s           │
+└───────────────────────────┘
+
+timing parquet, one month: 3.0 ms avg of 5, result [('Money transfer, virtual currency, or money service', 1057)]
+timing parquet, all months: 4.6 ms avg of 5, result [('Money transfer, virtual currency, or money service', 11479)]
+timing marts, one month: 2.2 ms avg of 5, result [('Money transfer, virtual currency, or money service', 1057)]

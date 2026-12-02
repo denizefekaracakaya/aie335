@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cfpb-pipeline"
+version = "0.1.0"
+description = "AIE 335 term project: CFPB financial fraud and unauthorized-transaction complaint pipeline"
+requires-python = ">=3.12,<3.13"
+# Exact pins: a clean clone must install the same versions that were tested.
+dependencies = [
+    "duckdb==1.5.5",
+    "requests==2.34.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+]
+
+[project.scripts]
+cfpb-pipeline = "cfpb_pipeline.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

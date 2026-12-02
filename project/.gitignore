@@ -1,0 +1,22 @@
+# Project-specific ignores (the root .gitignore already covers .venv/, .env, raw/, *.duckdb)
+.env.*
+!.env.example
+*.tmp
+
+# Generated pipeline data: rebuilt by the pipeline, never committed (data/samples/ IS committed)
+data/raw/
+data/clean/
+data/parquet/
+data/logs/
+warehouse/
+
+# Python tooling
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Airflow runtime
+orchestration/logs/
+
+# Course proposal: kept local only, never uploaded (PDF, LaTeX source, assets, build files)
+docs/proposal/

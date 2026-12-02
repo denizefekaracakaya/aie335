@@ -1,0 +1,8 @@
+# Runtime lock for the pipeline (direct + transitive, exact versions tested on 2026-12-02).
+# Used by the Airflow image's separate pipeline venv and by CI.
+duckdb==1.5.5
+requests==2.34.2
+certifi==2026.11.20
+charset-normalizer==3.5.3
+idna==3.20
+urllib3==2.8.0

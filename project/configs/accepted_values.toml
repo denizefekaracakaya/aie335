@@ -1,0 +1,34 @@
+# Accepted categorical values for data quality checks (R4).
+#
+# Source: the complete full-scope snapshot 20261201T205722Z (234,917 complaints, profiled
+# 2026-12-02) and the CFPB field reference (cfpb.github.io/api/ccdb/fields.html).
+# `product` is checked against configs/scope.toml instead.
+#
+# A value outside these lists FAILS the load on purpose: it means the source schema drifted
+# (a new response category, a renamed channel, ...). Review the new value, then add it here.
+
+# "Timely response?" is documented as yes/no.
+timely = ["Yes", "No"]
+
+company_response = [
+    "Closed with explanation",
+    "Closed with monetary relief",
+    "Closed with non-monetary relief",
+    "In progress",
+    "Untimely response",
+]
+
+submitted_via = ["Web", "Referral", "Phone", "Postal mail"]
+
+# state may be null (3,078 complaints have no state). Otherwise: 50 states + DC, US territories,
+# freely associated states, military post codes (AA/AE/AP), and one long-form value the source uses.
+state = [
+    "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID", "IL", "IN", "IA",
+    "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
+    "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT",
+    "VA", "WA", "WV", "WI", "WY", "DC",
+    "PR", "GU", "VI", "MP", "AS",
+    "FM", "MH", "PW",
+    "AA", "AE", "AP",
+    "UNITED STATES MINOR OUTLYING ISLANDS",
+]

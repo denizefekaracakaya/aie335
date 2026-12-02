@@ -1,0 +1,121 @@
+# AIE 335 CFPB pipeline - continuous integration (R5).
+#
+# GitHub only reads workflows from <repo root>/.github/workflows, so this file lives at the
+# repository root; every step runs inside project/. No step calls the live CFPB API (the test
+# suite blocks network access), no secret or .env is needed, and nothing depends on a local
+# database or on the 148 MB raw snapshot: the pipeline runs on the committed sample
+# (project/data/samples/cfpb, 205 real CC0 complaints with zip_code/tags removed).
+name: ci
+
+on:
+  push:            # every push, every branch
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pipeline:
+    name: tests + sample pipeline (no Airflow)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: project
+    env:
+      CFPB_RAW_DIR: ${{ github.workspace }}/project/data/samples/cfpb
+      CFPB_DATA_DIR: ${{ runner.temp }}/cfpb-data
+      CFPB_DB_PATH: ${{ runner.temp }}/cfpb-ci.duckdb
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            project/requirements/*.txt
+
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements/ci.txt
+          pip install --no-deps -e .
+          pip check
+
+      - name: Unit and integration tests (offline)
+        run: python -m pytest -q
+
+      - name: Pipeline on the committed sample - load + data quality checks
+        run: |
+          cfpb-pipeline validate-manifest
+          cfpb-pipeline db-init
+          cfpb-pipeline load
+          cfpb-pipeline quality
+
+      - name: Parquet export + SQL models + model tests
+        run: |
+          cfpb-pipeline export
+          cfpb-pipeline build-models --layer staging
+          cfpb-pipeline build-models --layer marts
+
+      - name: Analytical queries + reconciliation + EXPLAIN
+        run: |
+          cfpb-pipeline validate-analytics
+          cfpb-pipeline query 01 --limit 5
+          cfpb-pipeline query 02 --limit 5
+          cfpb-pipeline query 03 --limit 5
+          cfpb-pipeline query 01 --explain
+
+      - name: Idempotency (second load and export change nothing)
+        run: |
+          cfpb-pipeline load --reprocess | tee load2.txt
+          grep -q "inserted=0 updated=0" load2.txt
+          cfpb-pipeline export | tee export2.txt
+          grep -q "^skipped" export2.txt
+
+      - name: A failing quality check must fail the job (exit code 1)
+        run: |
+          python - <<'EOF'
+          import duckdb, os, subprocess, sys
+          con = duckdb.connect(os.environ["CFPB_DB_PATH"])
+          con.execute("UPDATE core.complaints SET timely = 'Maybe' WHERE complaint_id = (SELECT min(complaint_id) FROM core.complaints)")
+          con.close()
+          code = subprocess.run(["cfpb-pipeline", "quality"]).returncode
+          print("quality exit code on corrupted data:", code)
+          sys.exit(0 if code == 1 else 1)
+          EOF
+
+      - name: Retention dry run on the sample (never --execute in CI)
+        run: cfpb-pipeline retention --json
+
+  airflow-dag:
+    name: Airflow DAG import + graph tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: project
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Airflow 3.4.0 with the official constraints
+        run: |
+          python -m pip install --upgrade pip
+          pip install "apache-airflow==3.4.0" pytest==9.2.0 \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.12.txt"
+
+      - name: DAG tests
+        env:
+          AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+          AIRFLOW_HOME: ${{ runner.temp }}/airflow
+        run: python -m pytest orchestration/tests -q

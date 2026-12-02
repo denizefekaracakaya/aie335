@@ -1,0 +1,64 @@
+{
+  "run_id": "20261201T205622Z",
+  "scope_name": "payment_products_since_2025_12",
+  "snapshot_type": "backfill",
+  "window_start": "2026-11-20",
+  "window_end": "2026-11-20",
+  "endpoint": "https://www.consumerfinance.gov/data-research/consumer-complaints/search/api/v1/",
+  "query_params": [
+    [
+      "size",
+      "100"
+    ],
+    [
+      "sort",
+      "created_date_asc"
+    ],
+    [
+      "no_aggs",
+      "true"
+    ],
+    [
+      "date_received_min",
+      "2026-11-20"
+    ],
+    [
+      "date_received_max",
+      "2026-11-20"
+    ],
+    [
+      "product",
+      "Credit card"
+    ],
+    [
+      "product",
+      "Checking or savings account"
+    ],
+    [
+      "product",
+      "Money transfer, virtual currency, or money service"
+    ],
+    [
+      "product",
+      "Prepaid card"
+    ]
+  ],
+  "page_size": 100,
+  "started_at": "2026-12-01T20:56:22Z",
+  "status": "failed",
+  "finished_at": "2026-12-01T20:56:23Z",
+  "manifest_version": 1,
+  "expected_count": null,
+  "expected_count_final": null,
+  "record_count": 0,
+  "unique_complaint_ids": 0,
+  "count_match": null,
+  "page_count": 0,
+  "request_count": 0,
+  "total_bytes": 0,
+  "min_date_received": null,
+  "max_date_received": null,
+  "source_meta": {},
+  "pages": [],
+  "error": "ApiError: HTTP 403 from https://www.consumerfinance.gov/data-research/consumer-complaints/search/api/v1/ is not retryable; params=[('size', '100'), ('sort', 'created_date_asc'), ('no_aggs', 'true'), ('date_received_min', '2026-11-20'), ('date_received_max', '2026-11-20'), ('product', 'Credit card'), ('product', 'Checking or savings account'), ('product', 'Money transfer, virtual currency, or money service'), ('product', 'Prepaid card')]; body starts: '<HTML><HEAD> <TITLE>Access Denied</TITLE> </HEAD><BODY> <H1>Access Denied</H1>   You don\\'t have permission to access \"http&#58;&#47;&#47;www&#46;consumerfinance&#46;gov&#47;data&#45;research&#47;consumer&#45;complaints&#47;search&#47;api&#47;v1&#47;&#63;\" on this server.<P> Reference&#32;&#35;18&#46'"
+}

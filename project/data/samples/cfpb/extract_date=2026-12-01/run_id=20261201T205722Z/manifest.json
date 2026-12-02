@@ -1,0 +1,110 @@
+{
+  "run_id": "20261201T205722Z",
+  "scope_name": "payment_products_since_2025_12",
+  "snapshot_type": "full",
+  "window_start": "2025-12-01",
+  "window_end": "2026-11-30",
+  "endpoint": "sample://derived-from-20261201T205722Z",
+  "query_params": [
+    [
+      "size",
+      "1000"
+    ],
+    [
+      "sort",
+      "created_date_asc"
+    ],
+    [
+      "no_aggs",
+      "true"
+    ],
+    [
+      "date_received_min",
+      "2025-12-01"
+    ],
+    [
+      "date_received_max",
+      "2026-11-30"
+    ],
+    [
+      "product",
+      "Credit card"
+    ],
+    [
+      "product",
+      "Checking or savings account"
+    ],
+    [
+      "product",
+      "Money transfer, virtual currency, or money service"
+    ],
+    [
+      "product",
+      "Prepaid card"
+    ]
+  ],
+  "page_size": 100,
+  "started_at": "2026-12-01T20:57:22Z",
+  "status": "success",
+  "finished_at": "2026-12-01T21:02:55Z",
+  "manifest_version": 1,
+  "expected_count": 205,
+  "expected_count_final": 205,
+  "record_count": 205,
+  "unique_complaint_ids": 205,
+  "count_match": true,
+  "page_count": 3,
+  "request_count": 3,
+  "total_bytes": 126471,
+  "min_date_received": "2025-12-01T07:17:53.000Z",
+  "max_date_received": "2026-11-30T16:07:51.000Z",
+  "source_meta": {
+    "license": "CC0",
+    "derived_sample_of": "20261201T205722Z"
+  },
+  "pages": [
+    {
+      "page": 1,
+      "file": "page_00001.json",
+      "records": 100,
+      "bytes": 61587,
+      "sha256": "7e36b27281c6b022094fa05d1042bcde217b47e8a2245847647b77bb17b79194",
+      "http_status": 200,
+      "attempts": 1,
+      "elapsed_s": 0.0,
+      "search_after": null,
+      "first_complaint_id": "18047498",
+      "last_complaint_id": "22828490",
+      "total_reported": 205
+    },
+    {
+      "page": 2,
+      "file": "page_00002.json",
+      "records": 100,
+      "bytes": 61785,
+      "sha256": "a3eeb897e775294c504ce801f5949b96a828881817e995a7ff193531276becf1",
+      "http_status": 200,
+      "attempts": 1,
+      "elapsed_s": 0.0,
+      "search_after": null,
+      "first_complaint_id": "22861131",
+      "last_complaint_id": "32979235",
+      "total_reported": 205
+    },
+    {
+      "page": 3,
+      "file": "page_00003.json",
+      "records": 5,
+      "bytes": 3099,
+      "sha256": "6332f3d5c0b68c96c6859e18a68f5185a23e5e499417e80b44ef118f524ccd31",
+      "http_status": 200,
+      "attempts": 1,
+      "elapsed_s": 0.0,
+      "search_after": null,
+      "first_complaint_id": "32989295",
+      "last_complaint_id": "34210892",
+      "total_reported": 205
+    }
+  ],
+  "error": null
+}

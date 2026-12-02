@@ -1,0 +1,50 @@
+# Local Airflow for the CFPB pipeline: ONE container running `airflow standalone`
+# (api-server + scheduler + dag-processor + triggerer, LocalExecutor, SQLite metadata DB).
+# Enough for a single-user course project on a laptop; see docs/TECHNICAL_DECISIONS.md D25.
+#
+#   cd project/orchestration
+#   docker compose up -d --build        # UI: http://localhost:8080  (user: admin)
+#   docker compose exec airflow cat /opt/airflow/simple_auth_manager_passwords.json.generated
+#
+# No secrets are stored here: the admin password is generated inside the container on first
+# start, and the CFPB API needs no key. Container paths are set below and take precedence: the
+# compose file has no env_file, but the pipeline itself reads project/.env (bind-mounted) for any
+# variable NOT set here; relative paths in it resolve against /opt/project.
+name: cfpb-airflow
+
+services:
+  airflow:
+    build:
+      context: ..
+      dockerfile: orchestration/Dockerfile
+    image: cfpb-airflow:3.4.0
+    command: standalone
+    ports:
+      - "127.0.0.1:8080:8080"          # reachable from this machine only
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: "UTC"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"   # nothing runs until you unpause / trigger
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"   # user "admin" with role admin
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: "sqlite:////opt/airflow/db/airflow.db"
+      AIRFLOW__LOGGING__LOGGING_LEVEL: "INFO"
+      CFPB_PIPELINE_PYTHON: /opt/airflow/cfpb-venv/bin/python
+      CFPB_PROJECT_DIR: /opt/project
+      CFPB_DATA_DIR: /opt/project/data
+      CFPB_DB_PATH: /opt/project/warehouse/cfpb.duckdb
+    volumes:
+      - ..:/opt/project                  # code, SQL, configs, raw zone, DuckDB file, Parquet
+      - ./dags:/opt/airflow/dags         # the DAG
+      - airflow-db:/opt/airflow/db       # Airflow metadata (SQLite) survives restarts
+      - airflow-logs:/opt/airflow/logs   # task logs survive restarts
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/v2/version"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+    restart: unless-stopped
+
+volumes:
+  airflow-db:
+  airflow-logs:
