@@ -6,8 +6,8 @@ _Last updated: 2026-12-02_
 **Sprint 4 (Airflow, CI, analytical SQL) — implemented and verified locally.** The Airflow DAG ran
 successfully on the real data (including one full API extraction) and failed correctly in four
 deliberate failure scenarios. The three queries and EXPLAIN were run on the real 234,917 complaints.
-The GitHub Actions workflow is written and rehearsed in a clean local copy, but **has not run on
-GitHub** (no push has been made). Raw-data retention is dry-run only on real data.
+The GitHub Actions workflow is **verified on GitHub**: run 46897012469 on commit `34517b7`, both
+jobs successful. Raw-data retention is dry-run only on real data.
 
 ## Pre-release audit (2026-12-02)
 Audit before the first push (no commit or push made). Results:
@@ -57,7 +57,7 @@ Status scale: Not started → In progress → Implemented → Tested → Demonst
 | R2 | `api_client.py`, `extraction.py`: cursor paging, timeouts, backoff, Retry-After, atomic raw files, manifest | Full snapshots `20261201T205722Z` and `20261202T085039Z` (234,917/234,917, 235 pages each); 30 unit tests | **Demonstrated** |
 | R3 | Full snapshot + SHA-256 content hash + upsert + `ops.snapshot_runs`, one transaction per load | Tests A–F; real reloads 0 inserted / 0 updated; DAG reruns skipped/unchanged | **Demonstrated** |
 | R4 | 10 quality checks (staging gate + core) + reconciliation, exit 1 | Real data 10/10; DAG `test_quality_fail` stopped at load_duckdb with rollback | **Demonstrated** |
-| R5 | `.github/workflows/ci.yml`: pinned install, 112 offline tests, pipeline + quality on the committed sample, Airflow DAG job | Local clean-copy rehearsal `scripts/ci_local.sh` → `LOCAL CI REHEARSAL PASSED`; Airflow-job tests pass in the container. First GitHub run rejected (workflow file error, fixed) | **Tested** (locally) |
+| R5 | `.github/workflows/ci.yml`: pinned install, 112 offline tests, pipeline + quality on the committed sample, Airflow DAG job | GitHub Actions run 46897012469 on commit `34517b7` (2026-12-02): `pipeline` job success (112 tests passed, sample pipeline, quality 10/10, models 1/1 + 17/17, analytics 11/11, corrupted data → exit 1) and `airflow-dag` job success (5 DAG tests passed); also local rehearsal `scripts/ci_local.sh` | **Demonstrated / Verified on GitHub** |
 | R6 | Airflow 3.4.0 DAG `cfpb_complaint_pipeline` (9 tasks), Docker Compose | 5 successful runs (2 with new API extractions), 5 failure runs (extract, quality, export ×2, models) with retries and upstream_failed | **Demonstrated** |
 | R7 | Versioned month-partitioned Parquet + CURRENT pointer | 234,917 rows / 12 partitions validated; pruning `Scanning Files: 1/12` | **Demonstrated** |
 | R8 | `sql/staging` → `sql/marts` star schema, 18 SQL model tests | Real data 18/18 (1 staging + 17 marts); deterministic rebuilds | **Demonstrated** |
@@ -117,7 +117,16 @@ container, never against the real raw zone or database.
   `${{ runner.temp }}` in its job-level `env`, where GitHub does not allow the `runner` context.
   The local rehearsal could not catch this. Fix: the two paths are set from `$RUNNER_TEMP` in a
   step; `scripts/ci_local.sh` now validates every workflow with `actionlint` first (and fails if
-  `actionlint` is missing). R5 remains unverified until a GitHub run of both jobs succeeds.
+  `actionlint` is missing).
+* **Second run (commit `a9d6145`, run 46892702803):** workflow accepted; `pipeline` job success;
+  `airflow-dag` job failed (`no such table: dag`): the DAG test fixture used `DagBag.get_dag()`,
+  which in Airflow 3.4 queries the metadata DB that the CI runner does not have. Fix: the fixture
+  uses the parsed `bag.dags` (5 passed with an empty and with the container's metadata DB).
+* **Verified on GitHub (commit `34517b7`, run 46897012469,
+  https://github.com/denizefekaracakaya/aie335/actions/runs/46897012469):** workflow accepted,
+  both jobs started and succeeded — `pipeline`: 112 passed, quality 10/10, staging 1/1, marts
+  17/17, analytics 11/11, corrupted value → `quality` exit code 1, retention dry run;
+  `airflow-dag`: 5 passed. The `lab05` workflow on the same commit also succeeded.
 
 ### Analytical queries (real data) — see `docs/QUERY_RESULTS.md`
 Q1 84 rows, Q2 20 rows, Q3 17 rows; `validate-analytics` 11/11. EXPLAIN ANALYZE of Q3: sequential
@@ -368,8 +377,8 @@ committed scope file valid.
 Interrupted-run recovery at the DuckDB level: covered in Sprint 2.
 
 ## Known issues / remaining blockers
-1. **GitHub Actions has not run on GitHub.** The workflow is rehearsed locally only; it will run on
-   the first push (needs the student's approval to commit and push).
+1. ~~GitHub Actions has not run on GitHub.~~ Resolved: run 46897012469 on `34517b7`, both jobs
+   successful (see Sprint 4 → CI).
 2. **Retention execution on real data is not authorised.** Only dry runs (CLI and the DAG task) were
    done on the real raw zone (294 MB, 5 runs). The destructive path is tested on fixtures.
 3. Unpausing the DAG triggers an immediate full extraction (latest interval); documented in README.
@@ -382,8 +391,8 @@ Interrupted-run recovery at the DuckDB level: covered in Sprint 2.
    (staged deletion, not committed).
 
 ## Next action
-Student review → commit and push (approval needed) → check the first GitHub Actions run → decide
-whether to authorise retention `--execute` → rehearse the demo (`docs/DEMO_PLAN.md`).
+~~Commit and push → check the first GitHub Actions run~~ (done, R5 verified) → decide whether to
+authorise retention `--execute` → rehearse the demo (`docs/DEMO_PLAN.md`).
 
 ---
 
