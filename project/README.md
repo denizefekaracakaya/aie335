@@ -127,7 +127,8 @@ build_marts → validate_analytics → retention_dry_run; daily 18:00 UTC, `catc
 
 ## 10. Testing and CI
 * `python -m pytest` — 112 tests, offline (network access is blocked in the test suite).
-* `bash scripts/ci_local.sh <empty dir>` (from the repo root) — rehearses the GitHub Actions job in
+* `bash project/scripts/ci_local.sh <empty dir>` (from the repo root; needs `actionlint`, e.g.
+  `pip install actionlint-py`) — validates every workflow file, then rehearses the GitHub Actions job in
   a clean copy with a fresh venv.
 * `.github/workflows/ci.yml` (repository root) — on every push / pull request: pinned install,
   pytest, the pipeline on the committed sample (load, quality, export, models, queries,

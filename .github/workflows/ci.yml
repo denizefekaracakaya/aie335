@@ -29,10 +29,14 @@ jobs:
         working-directory: project
     env:
       CFPB_RAW_DIR: ${{ github.workspace }}/project/data/samples/cfpb
-      CFPB_DATA_DIR: ${{ runner.temp }}/cfpb-data
-      CFPB_DB_PATH: ${{ runner.temp }}/cfpb-ci.duckdb
     steps:
       - uses: actions/checkout@v4
+
+      # The `runner` context is not allowed in job-level env; RUNNER_TEMP is available to steps.
+      - name: Scratch paths for the database and generated data (outside the checkout)
+        run: |
+          echo "CFPB_DATA_DIR=$RUNNER_TEMP/cfpb-data" >> "$GITHUB_ENV"
+          echo "CFPB_DB_PATH=$RUNNER_TEMP/cfpb-ci.duckdb" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
         with:

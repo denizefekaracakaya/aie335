@@ -57,7 +57,7 @@ Status scale: Not started → In progress → Implemented → Tested → Demonst
 | R2 | `api_client.py`, `extraction.py`: cursor paging, timeouts, backoff, Retry-After, atomic raw files, manifest | Full snapshots `20261201T205722Z` and `20261202T085039Z` (234,917/234,917, 235 pages each); 30 unit tests | **Demonstrated** |
 | R3 | Full snapshot + SHA-256 content hash + upsert + `ops.snapshot_runs`, one transaction per load | Tests A–F; real reloads 0 inserted / 0 updated; DAG reruns skipped/unchanged | **Demonstrated** |
 | R4 | 10 quality checks (staging gate + core) + reconciliation, exit 1 | Real data 10/10; DAG `test_quality_fail` stopped at load_duckdb with rollback | **Demonstrated** |
-| R5 | `.github/workflows/ci.yml`: pinned install, 112 offline tests, pipeline + quality on the committed sample, Airflow DAG job | Local clean-copy rehearsal `scripts/ci_local.sh` → `LOCAL CI REHEARSAL PASSED`; Airflow-job tests pass in the container. **No GitHub run yet** | **Tested** (locally) |
+| R5 | `.github/workflows/ci.yml`: pinned install, 112 offline tests, pipeline + quality on the committed sample, Airflow DAG job | Local clean-copy rehearsal `scripts/ci_local.sh` → `LOCAL CI REHEARSAL PASSED`; Airflow-job tests pass in the container. First GitHub run rejected (workflow file error, fixed) | **Tested** (locally) |
 | R6 | Airflow 3.4.0 DAG `cfpb_complaint_pipeline` (9 tasks), Docker Compose | 5 successful runs (2 with new API extractions), 5 failure runs (extract, quality, export ×2, models) with retries and upstream_failed | **Demonstrated** |
 | R7 | Versioned month-partitioned Parquet + CURRENT pointer | 234,917 rows / 12 partitions validated; pruning `Scanning Files: 1/12` | **Demonstrated** |
 | R8 | `sql/staging` → `sql/marts` star schema, 18 SQL model tests | Real data 18/18 (1 staging + 17 marts); deterministic rebuilds | **Demonstrated** |
@@ -112,7 +112,12 @@ container, never against the real raw zone or database.
   analytics 11/11, reload `inserted=0 updated=0`, export `skipped`, corrupted value → `quality`
   exit code 1, retention dry run → `LOCAL CI REHEARSAL PASSED`.
 * Airflow job equivalent: `orchestration/tests` in the Airflow 3.4.0 container → `5 passed`.
-* **Not done:** a real GitHub Actions run (requires a push, which is not authorised).
+* **First GitHub push (commit `933b935`, 2026-12-02):** the `ci` workflow run 46888365965 was
+  **rejected before any job started** ("workflow file issue"): the `pipeline` job used
+  `${{ runner.temp }}` in its job-level `env`, where GitHub does not allow the `runner` context.
+  The local rehearsal could not catch this. Fix: the two paths are set from `$RUNNER_TEMP` in a
+  step; `scripts/ci_local.sh` now validates every workflow with `actionlint` first (and fails if
+  `actionlint` is missing). R5 remains unverified until a GitHub run of both jobs succeeds.
 
 ### Analytical queries (real data) — see `docs/QUERY_RESULTS.md`
 Q1 84 rows, Q2 20 rows, Q3 17 rows; `validate-analytics` 11/11. EXPLAIN ANALYZE of Q3: sequential

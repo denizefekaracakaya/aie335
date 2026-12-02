@@ -4,9 +4,21 @@
 # created from the pinned lock files, and the same commands run. Usage (from the repo root):
 #     bash project/scripts/ci_local.sh <empty work dir>
 # This is NOT a GitHub Actions run; it only shows that the workflow steps work from a clean tree.
+# Requires `actionlint` (https://github.com/rhysd/actionlint; e.g. `pip install actionlint-py`):
+# every workflow in .github/workflows is validated first, because GitHub rejects an invalid
+# workflow file before any job starts (e.g. a context used where it is not allowed).
 set -euo pipefail
 WORK="${1:?usage: ci_local.sh <empty work dir>}"
 REPO="$(git rev-parse --show-toplevel)"
+
+if ! command -v actionlint >/dev/null 2>&1; then
+  echo "ERROR: actionlint is not installed; the workflow files cannot be validated." >&2
+  echo "       Install it (e.g. 'pip install actionlint-py') and run this script again." >&2
+  exit 1
+fi
+echo "actionlint: validating $(ls "$REPO"/.github/workflows/*.y*ml | wc -l) workflow file(s)"
+(cd "$REPO" && actionlint -no-color .github/workflows/*.y*ml)
+echo "actionlint: OK"
 mkdir -p "$WORK/checkout"
 cd "$REPO"
 { git ls-files; git ls-files --others --exclude-standard; } | grep '^project/' | sort -u | while read -r f; do
