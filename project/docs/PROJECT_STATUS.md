@@ -63,7 +63,7 @@ Status scale: Not started → In progress → Implemented → Tested → Demonst
 | R7 | Versioned month-partitioned Parquet + CURRENT pointer | 234,917 rows / 12 partitions validated; pruning `Scanning Files: 1/12` | **Demonstrated** |
 | R8 | `sql/staging` → `sql/marts` star schema, 18 SQL model tests | Real data 18/18 (1 staging + 17 marts); deterministic rebuilds | **Demonstrated** |
 | R9 | `queries/01–03_*.sql`, `cfpb-pipeline query`, `validate-analytics` | Real outputs + EXPLAIN ANALYZE in `QUERY_RESULTS.md`; 11/11 reconciliation checks | **Demonstrated** |
-| R10 | Minimisation, no secrets, logs, error handling, README + AI disclosure, retention utility | Retention: 42 tests on temporary raw zones; real compression of 3 runs (253 pages), all verified as restorable; deletion tested on fixtures only | **In progress** (the 14-day limit on `zip_code` / `tags` is not met by the current deletion rules, see "Retention on real data") |
+| R10 | Minimisation, no secrets, logs, error handling, README + AI disclosure, retention utility | 45 retention and redaction tests; real compression of 3 runs (253 pages), all verified as restorable; redaction rehearsed on full copies | **In progress** (redaction of `zip_code` / `tags` on real data is due from 2026-12-15, see "Retention on real data") |
 
 ## Retention on real data (2026-12-02/03, commit `fe1ef22`)
 Command, once per run: `cfpb-pipeline retention --execute --run-id RUN_ID` (exit 0 each time).
@@ -83,17 +83,16 @@ Command, once per run: `cfpb-pipeline retention --execute --run-id RUN_ID` (exit
   `20261202T085039Z` and `20261202T085659Z`. All 489 pages of the raw zone are recoverable.
 * **Backup:** a full copy from before the compression (494 files) is on a separate physical disk.
 * **Dry run afterwards:** 5 runs inspected, 0 would change.
-* **Deletion phase:** tested on fixtures only. It has never been run on real data.
 
-**Why R10 is not complete.** The proposal (N4) keeps `zip_code` and `tags` in the raw zone for 14 days
-only. The deletion rules of D30 do not achieve that:
-1. Runs referenced by `core.complaints` or a retained Parquet export are never deleted. This blocks
-   `20261201T205722Z` (233,068 records with a ZIP code) and `20261201T235716Z`.
-2. The newest full snapshot and the latest loaded run are kept whatever their age.
-3. Deletion requires a backup, and the backup holds the same fields with no expiry of its own.
+**Deletion was removed (D30).** No command can delete a raw run any more. The deletion phase was never run on
+real data.
 
-**Decision:** redact the two fields after 14 days, in the raw zone and in every copy (D30). Not implemented
-yet. Each run expires 14 days after its own creation time:
+**Redaction of `zip_code` and `tags` (D30): implemented, not yet due on real data.** It was rehearsed on
+isolated full copies of the raw zone, the backup and the restore-test copies, with a simulated date of
+2026-12-17. All 1,484 pages matched the originals except for the two fields. The redacted snapshots loaded
+into a copy of DuckDB with 0 of 234,917 rows changed. DuckDB and Parquet have no such columns.
+
+R10 stays in progress until the redaction has run on the real raw zone and on every copy:
 
 | Run | Created (UTC) | Redaction due (UTC) |
 |---|---|---|
@@ -418,8 +417,8 @@ Interrupted-run recovery at the DuckDB level: covered in Sprint 2.
 ## Known issues / remaining blockers
 1. ~~GitHub Actions has not run on GitHub.~~ Resolved: run 46897012469 on `34517b7`, both jobs
    successful (see Sprint 4 → CI).
-2. **The 14-day limit on `zip_code` / `tags` is not met** by the current deletion rules, and the deletion
-   phase has not been run on real data (see "Retention on real data").
+2. **`zip_code` / `tags` must be redacted by hand** in the raw zone and every copy from 2026-12-15 (see
+   "Retention on real data").
 3. Unpausing the DAG triggers an immediate full extraction (latest interval); documented in README.
 4. `airflow standalone` with SQLite is a single-user development deployment, not production.
 5. The OpenAPI spec disagrees with the live API on `size` and `date_received_max`; the code follows
@@ -431,7 +430,7 @@ Interrupted-run recovery at the DuckDB level: covered in Sprint 2.
 
 ## Next action
 ~~Commit and push → check the first GitHub Actions run~~ (done, R5 verified) → ~~authorise
-retention compression~~ (done) → redact `zip_code` / `tags` after 14 days (R10, D30) →
+retention compression~~ (done) → run `cfpb-pipeline redact` from 2026-12-15 (R10, D30) →
 rehearse the demo (`docs/DEMO_PLAN.md`).
 
 ---

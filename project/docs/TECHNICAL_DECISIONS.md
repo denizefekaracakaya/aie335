@@ -26,7 +26,7 @@ authoritative list. Superseded decisions are kept and marked, not deleted.
 | D18 | Active | Absent complaints are counted, never deleted |
 | D19 | Active | Strict data quality gate (no tolerances); accepted values from the profiled snapshot |
 | D20 | Active | An older snapshot may not overwrite a newer one |
-| D21 | **Implemented** (Sprint 3) | Raw-zone retention: 14 days, verified gzip, protected runs, dry-run default |
+| D21 | Deletion superseded by D30 | Raw-zone retention: verified gzip, protected runs, dry-run default |
 | D22 | Active | Versioned Parquet export published through a CURRENT pointer |
 | D23 | Active | Star schema: fact grain one row per complaint, four dimensions, Type 1 |
 | D24 | Active | Rule-based fraud indicator, never a fraud label |
@@ -35,7 +35,7 @@ authoritative list. Superseded decisions are kept and marked, not deleted.
 | D27 | Active | Serving: SQL query files + runner + reconciliation checks |
 | D28 | Active | Filesystem errors are clean pipeline failures (exit 1) |
 | D29 | Active | Relative path settings resolve against `project/`, not the working directory |
-| D30 | Active; redaction not implemented yet | Retention in two separate phases; `zip_code` and `tags` are redacted after 14 days |
+| D30 | Active | Raw runs are compressed and never deleted; `zip_code` and `tags` are redacted after 14 days |
 
 ---
 
@@ -205,7 +205,7 @@ command reports `skipped`).
 
 ## D21 — Raw-zone retention (implemented in Sprint 3: `cfpb-pipeline retention`)
 
-_D30 changed how this policy is executed (two phases, backup check, downstream references)._
+_Superseded by D30 where it describes deleting runs. Compression and protection still apply._
 
 Measured: one full snapshot = 148.4 MB (235 pages, ≈ 632 B per complaint); the scope grows by
 ≈ 20k complaints per month, i.e. ≈ +12.6 MB per snapshot per month. Keeping every daily
@@ -388,30 +388,25 @@ outside `project/` (not covered by `project/.gitignore`). Absolute paths are unc
 `--db` option keeps normal shell semantics (relative to the current directory). Tests:
 `tests/test_config.py`.
 
-## D30 — Two-phase retention with a verified backup (R10)
+## D30 — Compress raw runs, redact `zip_code` / `tags` after 14 days, never delete (R10)
 
-Before this, one `--execute` both compressed and deleted, with no backup check, and it could delete
-runs that DuckDB rows or Parquet exports still reference. Now:
+Proposal requirement N4 allows `zip_code` and `tags` in the raw zone for 14 days only. D21 planned to delete
+whole runs after 14 days. That would lose raw records that `core.complaints` and the Parquet exports refer
+to, and it would leave the two fields in the backups. Now:
 
-* `--execute` only compresses. Each page is checked against the manifest SHA-256 and size before
-  compression, and again by decompressing the archive, before the `.json` original is removed.
-* `--execute --delete --backup-dir DIR` only deletes, after every page has been verified in a copy
-  outside the raw zone.
-* Runs referenced by `core.complaints` (`first_loaded_run_id`, `last_changed_run_id`) or by a retained
-  Parquet export are never deleted. They may be compressed.
-* A run with invalid files stops the whole phase before anything changes. `--run-id` limits the action
-  to one run. Each page operation and each failure during execution is logged.
+* **Compression** (`retention --execute`): each page is checked against the manifest SHA-256 and size before
+  compression, and again by decompressing the archive, before the `.json` original is removed. A run with
+  invalid files stops everything before anything changes.
+* **Redaction** (`redact --execute`): 14 days after a run's own creation time, `zip_code` and `tags` are removed
+  from its pages. All other fields and all records stay, and the manifest hashes are regenerated. Protected
+  runs are included.
+* **Copies:** the same command handles backups and other copies (`--copy`). A redacted copy gets the same
+  manifest as the redacted original. If any run in any copy has a problem, nothing is changed.
+* **No deletion:** the deletion phase was removed on 2026-12-03. It was never run on real data.
 
-**Open issue:** these rules conflict with the 14-day limit on `zip_code` and `tags` (proposal N4).
-Referenced runs never expire, and the backup keeps the same fields.
+Cost: about 13 MB per compressed full snapshot, i.e. ≈ 5 GB per year with a daily snapshot.
 
-**Decision (2026-12-03, not implemented yet): field-level redaction after 14 days.**
-* For 14 days a run keeps the unchanged API records. Expiry is calculated per run, from its own creation
-  timestamp.
-* After that, `zip_code` and `tags` are removed from its raw pages. All other fields and all records
-  stay, and the manifest hashes are regenerated.
-* The same rule applies to every retained copy: the backup, restore tests and any other copy.
-* Rejected: letting references stop blocking deletion. It would lose the raw records and leave the two
-  fields in the backups.
+Limits: redaction is started by hand and covers only the copies it is given. Replaced files are not securely
+erased from the disk.
 
-Tests: `tests/test_retention.py`, `tests/test_retention_safety.py`.
+Tests: `tests/test_retention.py`, `tests/test_retention_safety.py`, `tests/test_redaction.py`.

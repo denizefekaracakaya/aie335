@@ -18,8 +18,8 @@ CFPB API → extract (raw JSON + manifest) → DuckDB load + dedup → quality c
 > (234,917 complaints): extraction, idempotent loading, quality gate, Parquet, star schema, three
 > queries with EXPLAIN, and the Airflow DAG (successful and deliberately failing runs). The
 > GitHub Actions workflow runs on every push and passes on GitHub. Raw-data retention has compressed
-> three real runs, verified as restorable. Requirement R10 is still in progress: `zip_code` and `tags`
-> are not yet removed after 14 days. Details and evidence: [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
+> three real runs, verified as restorable. Requirement R10 is still in progress: the first redaction of
+> `zip_code` and `tags` is due on 2026-12-15. Details and evidence: [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
 
 ## 1. Prerequisites
 * Python **3.12** (`py -3.12` on Windows)
@@ -34,7 +34,7 @@ python -m venv .venv                         # Windows: py -3.12 -m venv .venv
 source .venv/bin/activate                    # Windows Git Bash: source .venv/Scripts/activate
 pip install -r requirements/ci.txt           # exact, tested versions (runtime + pytest)
 pip install --no-deps -e .                   # installs the `cfpb-pipeline` command
-python -m pytest                             # 144 offline tests, ~40 s
+python -m pytest                             # 147 offline tests, ~90 s
 ```
 
 ## 3. Environment (optional)
@@ -127,7 +127,7 @@ build_marts → validate_analytics → retention_dry_run; daily 18:00 UTC, `catc
 * Stop: `docker compose down` (add `-v` to also delete Airflow's metadata and logs).
 
 ## 10. Testing and CI
-* `python -m pytest` — 144 tests, offline (network access is blocked in the test suite).
+* `python -m pytest` — 147 tests, offline (network access is blocked in the test suite).
 * `bash project/scripts/ci_local.sh <empty dir>` (from the repo root; needs `actionlint`, e.g.
   `pip install actionlint-py`) — validates every workflow file, then rehearses the GitHub Actions job in
   a clean copy with a fresh venv.
@@ -137,38 +137,36 @@ build_marts → validate_analytics → retention_dry_run; daily 18:00 UTC, `catc
   job that installs Airflow 3.4.0 with the official constraints and tests the DAG.
 
 ## 11. Raw-data retention
-A full snapshot is ~148 MB; keeping one per day would cost ~4.5 GB per month, and it would keep
-ZIP codes and tags (not used by the pipeline) longer than necessary (KVKK minimisation).
+A full snapshot is ~148 MB, so older runs are compressed (~11× smaller). `zip_code` and `tags` are not
+used by the pipeline, so they are removed from the raw data after 14 days (KVKK minimisation).
 ```bash
-cfpb-pipeline retention                       # DRY RUN (default): what would be compressed / deleted
-cfpb-pipeline retention --as-of 2026-12-20    # simulate a future date (dry run only)
-cfpb-pipeline retention --json                # also a one-line JSON summary (used by Airflow)
-cfpb-pipeline retention --estimate            # dry run with the exact space saving
-cfpb-pipeline retention --execute --run-id <RUN_ID>             # compress one run (never deletes expired runs)
-cfpb-pipeline retention --execute --delete --backup-dir <DIR>   # delete only; every page must be in the backup
-cfpb-pipeline retention --restore <RUN_ID>    # recovery: decompress a run to its exact original bytes
+cfpb-pipeline retention                                 # DRY RUN (default): what would be compressed
+cfpb-pipeline retention --estimate                      # dry run with the exact space saving
+cfpb-pipeline retention --execute --run-id <RUN_ID>     # compress one run
+cfpb-pipeline retention --restore <RUN_ID>              # decompress a run to its exact bytes
+cfpb-pipeline redact --copy <BACKUP_DIR>                # DRY RUN: when each run is due for redaction
+cfpb-pipeline redact --copy <BACKUP_DIR> --execute      # remove the two fields from expired runs (cannot be undone)
 ```
-Policy: successful runs older than 1 day → gzip (verified against the manifest SHA-256 before the
-original is removed, ~11× smaller); older than 14 days → page files deleted, manifest kept;
-failed/partial runs → pages deleted after 14 days. Never touched: the latest loaded run, the newest
-full snapshot, runs marked `running`. Runs referenced by `core.complaints` or a retained Parquet export
-may be compressed but are never deleted (decision D30). Every action is logged to `data/raw/cfpb/_retention_log.jsonl`.
-The Airflow task `retention_dry_run` only plans and reports; it cannot execute. **Status:**
-compression and restoration are verified on real data; deletion is tested on fixtures only. The 14-day
-limit on `zip_code` / `tags` is not met yet: the decision is to redact both fields (D30).
+**Compression:** successful runs older than 1 day. Each page is verified against the manifest SHA-256
+before the original is removed. The latest loaded run, the newest full snapshot and runs marked
+`running` stay uncompressed. No command deletes a run.
 
-**Recovery:** a compressed run is restored with `--restore`; deleted pages must be copied
-back from the backup. Without one, `core.complaints` keeps every complaint ever loaded and the source can be re-extracted
-(`cfpb-pipeline extract`).
+**Redaction:** each run is due 14 days after its own creation time. All records and other fields stay, and
+the manifest hashes are regenerated. Give every copy of the raw zone with `--copy`. If any copy has a
+problem, nothing is changed. Never run it with `CFPB_RAW_DIR` pointing at the committed sample.
+
+Every action is logged to `data/raw/cfpb/_retention_log.jsonl`. The Airflow task `retention_dry_run` only
+reports. **Status:** compression and restoration are verified on real data. Redaction is tested on full
+copies; the first real run is due on 2026-12-15.
 
 ## 12. What is verified vs. future work
 | Verified (with evidence in `docs/`) | Not yet / future |
 |---|---|
-| Live extraction of the full scope, manifests, retries (tests); GitHub Actions | Redacting `zip_code` / `tags` after 14 days (R10) |
-| Idempotent loads, rollback, backfill, 10 quality checks | Running the deletion phase on real data |
-| Versioned Parquet, partition pruning, star schema, 18 model tests | Kafka (optional extra, not started) |
-| Q1–Q3 on real data, EXPLAIN, 11 reconciliation checks | Dashboard (optional) |
-| Airflow DAG: success on real data, failure + retry scenarios | Alerting beyond task logs |
+| Live extraction of the full scope, manifests, retries (tests); GitHub Actions | Redacting `zip_code` / `tags` on real data (R10, due 2026-12-15) |
+| Idempotent loads, rollback, backfill, 10 quality checks | Kafka (optional extra, not started) |
+| Versioned Parquet, partition pruning, star schema, 18 model tests | Dashboard (optional) |
+| Q1–Q3 on real data, EXPLAIN, 11 reconciliation checks | Alerting beyond task logs |
+| Airflow DAG: success on real data, failure + retry scenarios | |
 
 ## 13. Privacy (KVKK awareness) and security
 The CFPB publishes no names, account numbers or contact details, masks ZIP codes and no longer
