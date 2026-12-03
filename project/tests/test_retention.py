@@ -5,7 +5,6 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
-import shutil
 from datetime import datetime, timezone
 
 import pytest
@@ -29,8 +28,8 @@ def tree(raw):
 @pytest.fixture
 def raw(tmp_path):
     raw = tmp_path / "raw"
-    write_run(raw, "20261201T000000Z", RECS)                      # 30.5 days: delete pages
-    write_run(raw, "20261205T000000Z", RECS, status="failed")     # 26.5 days, failed: delete pages
+    write_run(raw, "20261201T000000Z", RECS)                      # 30.5 days: compress, never delete
+    write_run(raw, "20261205T000000Z", RECS, status="failed")     # 26.5 days, failed: keep
     write_run(raw, "20261210T000000Z", RECS)                      # 21.5 days, but latest load: protected
     write_run(raw, "20261222T000000Z", RECS)                      # 9.5 days: compress
     write_run(raw, "20261223T000000Z", RECS, status="partial")    # 8.5 days, partial: keep
@@ -48,8 +47,8 @@ def test_plan_applies_policy_and_protection(raw):
     plans = plan_retention(raw, {"20261210T000000Z"}, NOW)
     assert decisions(plans) == {
         "20261101T000000Z": "keep",
-        "20261201T000000Z": "delete_pages",
-        "20261205T000000Z": "delete_pages",
+        "20261201T000000Z": "compress",
+        "20261205T000000Z": "keep",
         "20261210T000000Z": "keep",
         "20261222T000000Z": "compress",
         "20261223T000000Z": "keep",
@@ -68,46 +67,32 @@ def test_dry_run_changes_nothing(raw):
     assert tree(raw) == before
 
 
-def test_execute_compresses_verifies_and_keeps_manifests(raw, tmp_path):
-    backup = tmp_path / "backup"
-    shutil.copytree(raw, backup)  # the independent copy the deletion phase verifies against
+def test_execute_compresses_verifies_and_keeps_manifests(raw):
     manifests_before = {p: p.read_bytes() for p in raw.rglob("manifest.json")}
-    execute_plan(raw, plan_retention(raw, {"20261210T000000Z"}, NOW), NOW)  # phase 1: compress only
-    old = next(raw.glob("*/run_id=20261201T000000Z"))
-    assert len(list(old.glob("page_*.json"))) == 3  # the compress phase never deletes
+    execute_plan(raw, plan_retention(raw, {"20261210T000000Z"}, NOW), NOW)
     run = next(raw.glob("*/run_id=20261222T000000Z"))
     assert sorted(p.name for p in run.iterdir()) == [
         "manifest.json", "page_00001.json.gz", "page_00002.json.gz", "page_00003.json.gz"]
     m = Manifest.read(run / "manifest.json")
     for page in m.pages:  # gzip content == original bytes recorded in the manifest
         assert hashlib.sha256(gzip.decompress((run / (page.file + ".gz")).read_bytes())).hexdigest() == page.sha256
-    # phase 2: delete only, after verifying the backup
-    execute_plan(raw, plan_retention(raw, {"20261210T000000Z"}, NOW), NOW, action="delete", backup_dir=backup)
-    assert [p.name for p in old.iterdir()] == ["manifest.json"]
-    protected = next(raw.glob("*/run_id=20261210T000000Z"))
-    assert len(list(protected.glob("page_*.json"))) == 3  # untouched
-    stale_running = next(raw.glob("*/run_id=20261101T000000Z"))
-    assert len(list(stale_running.glob("page_*.json"))) == 3
+    for run_id in ("20261210T000000Z", "20261101T000000Z", "20261205T000000Z"):  # protected, running, failed
+        assert len(list(next(raw.glob(f"*/run_id={run_id}")).glob("page_*.json"))) == 3
     assert {p: p.read_bytes() for p in raw.rglob("manifest.json")} == manifests_before
     log = [json.loads(line) for line in (raw / LOG_NAME).read_text().splitlines()]
-    assert sorted(e["run_id"] for e in log if e["action"] in ("compress_run", "delete_run_pages")) == [
-        "20261201T000000Z", "20261205T000000Z", "20261222T000000Z", "20261225T000000Z"]
-    assert all(e["result"] in ("verified", "deleted", "success") for e in log)
+    assert sorted(e["run_id"] for e in log if e["action"] == "compress_run") == [
+        "20261201T000000Z", "20261222T000000Z", "20261225T000000Z"]
     pages = [e for e in log if e["action"] == "compress_page"]
-    assert len(pages) == 6 and all(e["sha256"] and e["original_bytes"] > 0 and e["compressed_bytes"] > 0
+    assert len(pages) == 9 and all(e["sha256"] and e["original_bytes"] > 0 and e["compressed_bytes"] > 0
                                    for e in pages)
 
 
-def test_execute_is_idempotent(raw, tmp_path):
-    backup = tmp_path / "backup"
-    shutil.copytree(raw, backup)
+def test_execute_is_idempotent(raw):
     execute_plan(raw, plan_retention(raw, {"20261210T000000Z"}, NOW), NOW)
-    execute_plan(raw, plan_retention(raw, {"20261210T000000Z"}, NOW), NOW, action="delete", backup_dir=backup)
     after_first = tree(raw)
     second = plan_retention(raw, {"20261210T000000Z"}, NOW)
     assert all(p.decision == "keep" for p in second)
     execute_plan(raw, second, NOW)
-    execute_plan(raw, second, NOW, action="delete", backup_dir=backup)
     assert tree(raw) == after_first
 
 
@@ -151,7 +136,7 @@ def test_restore_detects_corruption(raw):
 
 def test_invalid_policy_rejected(raw):
     with pytest.raises(RetentionError):
-        plan_retention(raw, set(), NOW, keep_days=1, compress_after_days=1)
+        plan_retention(raw, set(), NOW, compress_after_days=-1)
 
 
 def test_protected_run_comes_from_latest_successful_load(tmp_path, accepted):
@@ -176,7 +161,7 @@ def test_cli_retention_defaults_to_dry_run(tmp_path, monkeypatch, raw, capsys):
     before = tree(target)
     assert cli.main(["retention", "--as-of", "2026-12-31"]) == 0
     out = capsys.readouterr().out
-    assert "DRY RUN" in out and "would delete:" in out and "would gzip:" in out
+    assert "DRY RUN" in out and "delete" not in out and "would gzip:" in out
     # The header lists every protected run, including the newest full snapshot (audit finding:
     # it used to show only the run protected by the DuckDB load, here none).
     header = out.splitlines()[0]

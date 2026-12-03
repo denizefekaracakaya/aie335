@@ -13,7 +13,7 @@ import pytest
 from cfpb_pipeline import cli, redaction
 from cfpb_pipeline.manifest import Manifest
 from cfpb_pipeline.redaction import JOURNAL_NAME, execute_redaction, plan_redaction
-from cfpb_pipeline.retention import LOG_NAME, RetentionError, compress_run, restore_run, verify_backup
+from cfpb_pipeline.retention import LOG_NAME, RetentionError, compress_run, restore_run
 from cfpb_pipeline.snapshot import LoadError, load_snapshot, validate_manifest
 
 from conftest import TEST_SCOPE, complaint, write_run
@@ -90,7 +90,7 @@ def test_compressed_run_backup_and_restore_stay_consistent(raw, tmp_path):
     live = run_dir(raw, OLD)
     compress_run(live, Manifest.read(live / "manifest.json"))
     execute_redaction([raw, backup], OLD_DUE, raw)
-    assert verify_backup(raw, live, Manifest.read(live / "manifest.json"), backup) == run_dir(backup, OLD)
+    assert (live / "manifest.json").read_bytes() == (run_dir(backup, OLD) / "manifest.json").read_bytes()
     for line in (backup / "SHA256SUMS.txt").read_text().splitlines():
         digest, name = line.split("  ")
         assert hashlib.sha256((backup / name).read_bytes()).hexdigest() == digest

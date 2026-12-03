@@ -27,8 +27,8 @@ from .quality import AcceptedValues, QualityError
 from .models import ModelError, build_models
 from .parquet import ExportError, export_parquet
 from .redaction import execute_redaction, format_redaction, plan_redaction
-from .retention import (RetentionError, cutoffs, downstream_dependencies, execute_plan, format_plan, parse_as_of,
-                        plan_retention, protected_from_db, restore_run, summarize, utc_now)
+from .retention import (RetentionError, cutoff, execute_plan, format_plan, parse_as_of, plan_retention,
+                        protected_from_db, restore_run, summarize, utc_now)
 from .serving import AnalyticsError, explain, format_table, resolve_query, run_query, run_validation
 from .snapshot import LoadError, check_core, find_run, load_snapshot, stats, validate_manifest
 
@@ -87,16 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     ret = sub.add_parser("retention", help="raw-zone retention: DRY RUN unless --execute is given")
     ret.add_argument("--execute", action="store_true",
-                     help="apply ONE phase: verified gzip of eligible runs (default: dry run); never deletes")
-    ret.add_argument("--delete", action="store_true",
-                     help="with --execute: the deletion phase only (never compresses); needs --backup-dir")
-    ret.add_argument("--backup-dir", type=Path,
-                     help="independent copy of the raw zone (same layout) that every deleted page is verified in")
+                     help="gzip the eligible runs, verified (default: dry run); never deletes a run")
     ret.add_argument("--run-id", action="append", dest="only_runs", metavar="RUN_ID",
                      help="act only on this run (repeatable); every other run is kept as it is")
     ret.add_argument("--estimate", action="store_true",
                      help="dry run: compute the exact gzip size of every page to report the space saving")
-    ret.add_argument("--keep-days", type=int, default=14)
     ret.add_argument("--compress-after-days", type=int, default=1)
     ret.add_argument("--as-of", help="evaluate the policy as of this UTC date/time (dry-run simulation)")
     ret.add_argument("--restore", metavar="RUN_ID", help="decompress a compressed run back to its original bytes")
@@ -149,17 +144,10 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             if args.execute and args.as_of:
                 raise ConfigError("--as-of is only allowed for dry runs")
-            if (args.delete or args.backup_dir) and not args.execute:
-                raise ConfigError("--delete / --backup-dir only make sense with --execute")
-            if args.delete and not args.backup_dir:
-                raise ConfigError("--delete needs --backup-dir (a verified independent copy of the raw zone)")
-            if args.delete and not settings.db_path.exists():
-                raise ConfigError(f"--delete needs the DuckDB file {settings.db_path} to check downstream dependencies")
             now = parse_as_of(args.as_of) if args.as_of else utc_now()
             protected = protected_from_db(settings.db_path)
-            deps = downstream_dependencies(settings.db_path, settings.data_dir)
-            plans = plan_retention(settings.raw_dir, protected, now, args.keep_days, args.compress_after_days,
-                                   dependencies=deps, estimate=args.estimate and not args.execute)
+            plans = plan_retention(settings.raw_dir, protected, now, args.compress_after_days,
+                                   estimate=args.estimate and not args.execute)
             if args.only_runs:
                 unknown = set(args.only_runs) - {p.run_id for p in plans}
                 if unknown:
@@ -169,20 +157,19 @@ def main(argv: list[str] | None = None) -> int:
                         p.decision, p.reason, p.files, p.bytes, p.bytes_after = \
                             "keep", f"not selected by --run-id (policy: {p.decision})", [], 0, None
             summary = summarize(plans, protected)
-            action = "delete" if args.delete else "compress"
             # All protected runs (latest DuckDB load + newest full snapshot), not only the DB one.
-            print((f"EXECUTING phase {action!r}" if args.execute else "DRY RUN (nothing changed; add --execute to apply)")
-                  + f" - policy as of {now:%Y-%m-%dT%H:%M:%SZ}, keep {args.keep_days} days, "
+            print(("EXECUTING" if args.execute else "DRY RUN (nothing changed; add --execute to apply)")
+                  + f" - policy as of {now:%Y-%m-%dT%H:%M:%SZ}, "
                   f"compress after {args.compress_after_days} day(s), "
                   f"protected: {summary['protected_runs'] or 'none'}")
-            print(f"cutoffs: {cutoffs(now, args.keep_days, args.compress_after_days)}")
+            print(f"cutoff: {cutoff(now, args.compress_after_days)}")
             print(format_plan(plans))
             if summary["bytes_saved_estimate"] is not None:
                 print(f"estimated space saving: {summary['bytes_saved_estimate']} bytes")
             if args.execute:
-                execute_plan(settings.raw_dir, plans, now, action=action, backup_dir=args.backup_dir)
+                execute_plan(settings.raw_dir, plans, now)
             if args.json:
-                print(json.dumps({"mode": f"execute_{action}" if args.execute else "dry_run", **summary},
+                print(json.dumps({"mode": "execute" if args.execute else "dry_run", **summary},
                                  sort_keys=True))
             return 0
 

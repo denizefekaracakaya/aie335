@@ -2,15 +2,15 @@
 
 A run keeps the unchanged API records for 14 days. After that `zip_code` and `tags` are removed from
 its pages; every other field and every record stays. Expiry is per run: the creation time in its
-run_id + 14 days. Protection and downstream references do not exempt a run, because a redacted run
-can still be loaded and restored.
+run_id + 14 days. Protected runs are not exempt, because a redacted run can still be loaded and
+restored.
 
 The same function handles the raw zone and every copy of it (backup, restore tests). The result
 depends only on the original data, so a redacted copy has the same manifest as the redacted original.
 
 Crash safety: the new manifest is written first as `redaction_journal.json`, then the pages are
 replaced one by one, and finally the journal becomes manifest.json. A rerun continues from the
-journal. Until then the loader and the retention phases refuse the run. Replaced files are not
+journal. Until then the loader and the retention command refuse the run. Replaced files are not
 securely erased from the disk.
 """
 
@@ -85,7 +85,7 @@ def _check_files(path: Path, manifest: Manifest | None, target: Manifest | None)
     problems = [f"unexpected file {p.name}" for p in sorted(path.iterdir()) if p.name not in known or p.is_symlink()]
     names = [p.name.removesuffix(".gz") for p in pages]
     problems += [f"{n}: both original and archive exist" for n in sorted({n for n in names if names.count(n) > 1})]
-    if manifest and pages:  # no pages at all: deleted by retention, nothing left to redact
+    if manifest and pages:  # without any page there is nothing to redact
         expected = {p.file: {p.sha256} for p in manifest.pages}
         for p in target.pages if target else []:
             expected[p.file].add(p.sha256)

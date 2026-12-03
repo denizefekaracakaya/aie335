@@ -1,9 +1,9 @@
 """R10 production-safety matrix for retention, on isolated temporary raw zones only.
 
-Covers: protected and downstream-referenced runs, corrupt / missing / unexpected files, a run
-without a manifest, an already-compressed run, interrupted compression and restore, duplicate
-archives, deterministic lossless gzip, the separate backup-verified deletion phase, idempotency,
-and that a failure never leaves a success record behind.
+Covers: protected runs, corrupt / missing / unexpected files, a run without a manifest, an
+already-compressed run, interrupted compression and restore, duplicate archives, deterministic
+lossless gzip, that no run is ever deleted, idempotency, and that a failure never leaves a success
+record behind.
 """
 
 from __future__ import annotations
@@ -14,17 +14,14 @@ import json
 import shutil
 from datetime import datetime, timezone
 
-import duckdb
 import pytest
 
 from cfpb_pipeline import cli
 from cfpb_pipeline.manifest import Manifest
-from cfpb_pipeline.retention import (LOG_NAME, RetentionError, compress_run, downstream_dependencies,
-                                     execute_plan, gzip_size, plan_retention, restore_run, summarize,
-                                     verify_backup)
-from cfpb_pipeline.snapshot import load_snapshot
+from cfpb_pipeline.retention import (LOG_NAME, RetentionError, compress_run, execute_plan, gzip_size,
+                                     plan_retention, restore_run, summarize)
 
-from conftest import TEST_SCOPE, complaint, write_run
+from conftest import complaint, write_run
 
 NOW = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
 RECS = [complaint(i, day=1 + i) for i in range(5)]  # 3 pages of page_size 2
@@ -52,8 +49,8 @@ def log_entries(raw):
 def raw(tmp_path):
     """The Phase C dataset (ages as of NOW)."""
     raw = tmp_path / "raw"
-    write_run(raw, "20261201T000000Z", RECS)                    # 30.5 d: eligible for deletion
-    write_run(raw, "20261203T000000Z", RECS)                    # 28.5 d, referenced downstream
+    write_run(raw, "20261201T000000Z", RECS)                    # 30.5 d: compress, never delete
+    write_run(raw, "20261203T000000Z", RECS)                    # 28.5 d: compress, never delete
     write_run(raw, LOADED, RECS)                                # latest successful load: protected
     write_run(raw, "20261220T000000Z", RECS)                    # 11.5 d: eligible for compression
     write_run(raw, "20261222T000000Z", RECS)                    # 9.5 d: eligible for compression
@@ -65,11 +62,8 @@ def raw(tmp_path):
     return raw
 
 
-DEPS = {"20261203T000000Z": ["CURRENT Parquet export X"]}
-
-
 def plan(raw, **kw):
-    return plan_retention(raw, {LOADED}, NOW, dependencies=DEPS, **kw)
+    return plan_retention(raw, {LOADED}, NOW, **kw)
 
 
 def by_id(plans):
@@ -85,11 +79,11 @@ def test_dry_run_changes_nothing_even_with_estimate(raw):
     assert not (raw / LOG_NAME).exists()
 
 
-def test_selection_protection_and_dependencies(raw):
+def test_selection_and_protection(raw):
     p = by_id(plan(raw))
     assert {k: v.decision for k, v in p.items()} == {
-        "20261201T000000Z": "delete_pages",
-        "20261203T000000Z": "compress",   # too old, but referenced downstream: compress, never delete
+        "20261201T000000Z": "compress",
+        "20261203T000000Z": "compress",
         LOADED: "keep",
         "20261220T000000Z": "compress",
         "20261222T000000Z": "compress",
@@ -99,12 +93,10 @@ def test_selection_protection_and_dependencies(raw):
     }
     assert p[LOADED].protection == ["latest successful DuckDB load"]
     assert p["20261231T000000Z"].protection == ["newest successful full snapshot"]
-    assert "deletion blocked" in p["20261203T000000Z"].reason
     assert p["20261224T000000Z"].reason == "already compressed"
     assert p["20261226T000000Z"].invalid == ["manifest.json missing or unreadable"]
     s = summarize(list(p.values()), {LOADED})
     assert s["protected_runs"] == [LOADED, "20261231T000000Z"]
-    assert s["deletion_blocked_by"] == DEPS
 
 
 def test_protection_lists_every_reason(raw):
@@ -136,7 +128,7 @@ def test_corrupt_same_size_source_is_never_compressed(raw):
     assert not any(e.get("run_id") == "20261220T000000Z" and e["result"] == "success" for e in entries)
 
 
-def test_invalid_files_block_the_whole_phase_before_any_change(raw):
+def test_invalid_files_block_everything_before_any_change(raw):
     run = run_dir(raw, "20261222T000000Z")
     (run / "page_00003.json").write_bytes(b"truncated")  # size differs -> plan marks it invalid
     (run / "notes.txt").write_text("unexpected")
@@ -162,12 +154,9 @@ def test_manifest_page_name_path_traversal_is_refused(raw):
         compress_run(run, m)
 
 
-def test_run_without_manifest_is_never_touched(raw, tmp_path):
-    backup = tmp_path / "backup"
-    shutil.copytree(raw, backup)
+def test_run_without_manifest_is_never_touched(raw):
     orphan = run_dir(raw, "20261226T000000Z")
     execute_plan(raw, plan(raw), NOW)
-    execute_plan(raw, plan(raw), NOW, action="delete", backup_dir=backup)
     assert [p.name for p in orphan.iterdir()] == ["page_00001.json"]
 
 
@@ -246,109 +235,44 @@ def test_interrupted_restore_is_completed(raw):
     assert sorted(p.name for p in run.iterdir()) == ["manifest.json", *sorted(original)]
 
 
-def test_restore_of_deleted_pages_fails_clearly(raw, tmp_path):
-    backup = tmp_path / "backup"
-    shutil.copytree(raw, backup)
-    execute_plan(raw, plan(raw), NOW, action="delete", backup_dir=backup)
-    with pytest.raises(RetentionError, match="restore it from the backup"):
-        restore_run(run_dir(raw, "20261201T000000Z"))
+def test_restore_of_missing_pages_fails_clearly(raw):
+    run = run_dir(raw, "20261220T000000Z")
+    for page in run.glob("page_*"):
+        page.unlink()
+    with pytest.raises(RetentionError, match="copy it back from a backup"):
+        restore_run(run)
 
 
-# 9-10: deletion is a separate phase, gated by backup verification and protection --------------
+# 9-10: no run is ever deleted, and lost pages are reported ----------------------------------------
 
-def test_compress_phase_never_deletes(raw):
-    before = tree(raw)
-    execute_plan(raw, plan(raw), NOW)
-    old = run_dir(raw, "20261201T000000Z")
-    assert {p.name: p.read_bytes() for p in old.iterdir()} == {
-        k.split("/")[-1]: v for k, v in before.items() if k.startswith(old.relative_to(raw).as_posix())}
+def test_no_page_is_ever_lost_however_old_the_run_is(raw):
+    def contents():
+        return {p.relative_to(raw).as_posix().removesuffix(".gz"):
+                gzip.decompress(p.read_bytes()) if p.suffix == ".gz" else p.read_bytes() for p in raw.rglob("page_*")}
 
-
-@pytest.mark.parametrize("damage", ["missing", "corrupt", "manifest", "inside_raw", "none_given"])
-def test_deletion_blocked_when_backup_verification_fails(raw, tmp_path, damage):
-    backup = tmp_path / "backup"
-    shutil.copytree(raw, backup)
-    copy = run_dir(backup, "20261201T000000Z")
-    if damage == "missing":
-        (copy / "page_00002.json").unlink()
-    elif damage == "corrupt":
-        (copy / "page_00002.json").write_bytes(gzip.compress(b"tampered"))
-    elif damage == "manifest":
-        (copy / "manifest.json").write_text("{}")
-    elif damage == "inside_raw":
-        backup = raw / "backup"
-        shutil.copytree(tmp_path / "backup", backup)
-    before = tree(raw)
-    with pytest.raises(RetentionError):
-        execute_plan(raw, plan(raw), NOW, action="delete", backup_dir=None if damage == "none_given" else backup)
-    assert tree(raw) == before
-    assert not any(e["result"] in ("success", "deleted") for e in log_entries(raw))
+    before, later = contents(), datetime(2036, 1, 1, tzinfo=timezone.utc)
+    execute_plan(raw, plan_retention(raw, {LOADED}, later), later)
+    assert contents() == before
 
 
-def test_backup_with_gzipped_pages_is_accepted(raw, tmp_path):
-    backup = tmp_path / "backup"
-    shutil.copytree(raw, backup)
-    copy = run_dir(backup, "20261201T000000Z")
-    compress_run(copy, Manifest.read(copy / "manifest.json"))
-    run = run_dir(raw, "20261201T000000Z")
-    assert verify_backup(raw, run, Manifest.read(run / "manifest.json"), backup) == copy
-
-
-def test_deletion_refused_for_protected_or_referenced_runs_even_if_planned(raw, tmp_path):
-    backup = tmp_path / "backup"
-    shutil.copytree(raw, backup)
-    for run_id, field_name, value in [(LOADED, "protection", ["latest successful DuckDB load"]),
-                                      ("20261203T000000Z", "dependencies", ["CURRENT Parquet export X"])]:
-        plans = plan(raw)
-        forged = by_id(plans)[run_id]
-        forged.decision, forged.files = "delete_pages", ["page_00001.json"]
-        setattr(forged, field_name, value)
-        before = tree(raw)
-        with pytest.raises(RetentionError, match="refusing to delete"):
-            execute_plan(raw, plans, NOW, action="delete", backup_dir=backup)
-        assert tree(raw) == before
-
-
-def test_downstream_dependencies_from_duckdb_and_parquet_exports(tmp_path, accepted):
-    raw, db, data = tmp_path / "raw", tmp_path / "w.duckdb", tmp_path / "data"
-    con = duckdb.connect(str(db))
-    load_snapshot(con, write_run(raw, "20261201T000000Z", RECS), TEST_SCOPE, accepted)
-    con.close()
-    versions = data / "parquet" / "complaints" / "versions"
-    for export_id, run_id in [("E1", "20261130T000000Z"), ("E2", "20261201T000000Z")]:
-        (versions / export_id).mkdir(parents=True)
-        (versions / export_id / "_export_manifest.json").write_text(json.dumps({"source_run_id": run_id}))
-    (data / "parquet" / "complaints" / "CURRENT").write_text("E2")
-    assert downstream_dependencies(db, data) == {
-        "20261201T000000Z": ["core.complaints lineage", "CURRENT Parquet export E2"],
-        "20261130T000000Z": ["Parquet export E1"],
-    }
-    assert downstream_dependencies(tmp_path / "missing.duckdb", tmp_path / "none") == {}
+def test_run_that_lost_all_its_pages_is_reported(raw):
+    for page in run_dir(raw, "20261220T000000Z").glob("page_*"):
+        page.unlink()
+    assert by_id(plan(raw))["20261220T000000Z"].invalid == [
+        "page_00001.json: missing", "page_00002.json: missing", "page_00003.json: missing"]
 
 
 # 11-12: idempotency and honest logging -----------------------------------------------------------
 
-def test_full_cycle_is_idempotent_and_logged(raw, tmp_path):
-    backup = tmp_path / "backup"
-    shutil.copytree(raw, backup)
+def test_full_cycle_is_idempotent_and_logged(raw):
     execute_plan(raw, plan(raw), NOW)
-    execute_plan(raw, plan(raw), NOW, action="delete", backup_dir=backup)
     after = tree(raw)
     again = plan(raw)
     assert [p.run_id for p in again if p.decision != "keep"] == []
     execute_plan(raw, again, NOW)
-    execute_plan(raw, again, NOW, action="delete", backup_dir=backup)
     assert tree(raw) == after
-    runs = {(e["action"], e["run_id"]) for e in log_entries(raw) if e["result"] == "success"}
-    assert runs == {("compress_run", "20261203T000000Z"), ("compress_run", "20261220T000000Z"),
-                    ("compress_run", "20261222T000000Z"), ("delete_run_pages", "20261201T000000Z")}
-    deleted = [e for e in log_entries(raw) if e["action"] == "delete_page"]
-    assert len(deleted) == 3 and all(e["backup"].startswith(str(backup)) for e in deleted)
-
-
-def test_unknown_action_rejected(raw):
-    with pytest.raises(RetentionError, match="unknown retention action"):
-        execute_plan(raw, plan(raw), NOW, action="everything")
+    assert {(e["action"], e["run_id"]) for e in log_entries(raw) if e["result"] == "success"} == {
+        ("compress_run", r) for r in ("20261201T000000Z", "20261203T000000Z", "20261220T000000Z", "20261222T000000Z")}
 
 
 # CLI gates --------------------------------------------------------------------------------------
@@ -363,20 +287,18 @@ def cli_env(tmp_path, monkeypatch, raw):
     return target
 
 
-@pytest.mark.parametrize("argv", [["--delete"], ["--backup-dir", "x"], ["--execute", "--delete"],
-                                  ["--execute", "--delete", "--backup-dir", "x"]])
-def test_cli_deletion_gates(cli_env, argv):
+def test_cli_has_no_delete_option(cli_env):
     before = tree(cli_env)
-    assert cli.main(["retention", *argv]) == 2  # missing --execute / --backup-dir / database
+    with pytest.raises(SystemExit):
+        cli.main(["retention", "--execute", "--delete"])
     assert tree(cli_env) == before
 
 
-def test_cli_dry_run_reports_cutoffs_protection_and_saving(cli_env, capsys):
+def test_cli_dry_run_reports_cutoff_protection_and_saving(cli_env, capsys):
     before = tree(cli_env)
     assert cli.main(["retention", "--as-of", "2026-12-31", "--estimate", "--json"]) == 0
     out = capsys.readouterr().out
-    assert "cutoffs: gzip runs started before 2026-12-30T00:00:00Z; " \
-           "delete pages of runs started before 2026-12-17T00:00:00Z" in out
+    assert "cutoff: gzip runs started before 2026-12-30T00:00:00Z" in out
     assert "PROTECTED: newest successful full snapshot" in out
     assert "INVALID: manifest.json missing or unreadable" in out
     assert "estimated space saving:" in out
@@ -392,5 +314,5 @@ def test_cli_execute_acts_only_on_the_selected_run(cli_env, monkeypatch, capsys)
     after = tree(cli_env)
     changed = {k.split("/")[1] for k in set(before) ^ set(after) if "/" in k}
     assert changed == {"run_id=20261222T000000Z"}  # 20261220 / 20261203 were eligible too, not selected
-    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["mode"] == "execute_compress"
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["mode"] == "execute"
     assert cli.main(["retention", "--execute", "--run-id", "20991231T000000Z"]) == 2

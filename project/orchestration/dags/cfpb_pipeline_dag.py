@@ -179,14 +179,14 @@ with DAG(
 
     @task(retries=0)
     def retention_dry_run(analytics: dict) -> dict:
-        # DRY RUN ONLY. Destructive retention (--execute) is a manually authorised operation and is
+        # DRY RUN ONLY. Compression (--execute) is a manually authorised operation and is
         # deliberately not reachable from this DAG.
         summary = run_cli("retention", "--json")
         if summary.get("mode") != "dry_run":
             raise AirflowException("retention did not run in dry-run mode")
-        log.info("retention dry run: %d runs inspected, %d files would be compressed, %d deleted, "
+        log.info("retention dry run: %d runs inspected, %d files would be compressed, "
                  "protected=%s, invalid=%s", summary["runs_inspected"], summary["files_to_compress"],
-                 summary["files_to_delete"], summary["protected_runs"], summary["invalid_files"])
+                 summary["protected_runs"], summary["invalid_files"])
         if summary["invalid_files"]:
             raise AirflowException(f"raw zone has invalid files: {summary['invalid_files']}")
         return summary
