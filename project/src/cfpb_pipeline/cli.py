@@ -1,7 +1,7 @@
 """Command-line entry point: `cfpb-pipeline <command>` or `python -m cfpb_pipeline <command>`.
 
 Commands: extract, validate-manifest, db-init, load, quality, export, build-models, query,
-validate-analytics, retention, stats. Summary lines are printed as `status: key=value ...` so an
+validate-analytics, retention, redact, stats. Summary lines are printed as `status: key=value ...` so an
 orchestrator can read small metadata from the last line of stdout.
 Exit codes: 0 success, 1 pipeline failure (extraction, load or a data quality check), 2 invalid
 arguments or configuration.
@@ -26,6 +26,7 @@ from .extraction import ExtractionError, extract_snapshot
 from .quality import AcceptedValues, QualityError
 from .models import ModelError, build_models
 from .parquet import ExportError, export_parquet
+from .redaction import execute_redaction, format_redaction, plan_redaction
 from .retention import (RetentionError, cutoffs, downstream_dependencies, execute_plan, format_plan, parse_as_of,
                         plan_retention, protected_from_db, restore_run, summarize, utc_now)
 from .serving import AnalyticsError, explain, format_table, resolve_query, run_query, run_validation
@@ -100,6 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
     ret.add_argument("--as-of", help="evaluate the policy as of this UTC date/time (dry-run simulation)")
     ret.add_argument("--restore", metavar="RUN_ID", help="decompress a compressed run back to its original bytes")
     ret.add_argument("--json", action="store_true", help="also print a one-line JSON summary (for Airflow)")
+
+    red = sub.add_parser("redact", help="remove zip_code and tags from runs older than 14 days: DRY RUN unless --execute")
+    red.add_argument("--execute", action="store_true", help="rewrite the expired pages (cannot be undone)")
+    red.add_argument("--copy", action="append", type=Path, default=[], metavar="DIR",
+                     help="also handle this copy of the raw zone, e.g. a backup (repeatable)")
+    red.add_argument("--as-of", help="evaluate the expiry as of this UTC date/time (dry run only)")
 
     st = sub.add_parser("stats", help="show table counts and recent load attempts")
     st.add_argument("--limit", type=int, default=10)
@@ -178,6 +185,19 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps({"mode": f"execute_{action}" if args.execute else "dry_run", **summary},
                                  sort_keys=True))
             return 0
+
+        if args.command == "redact":
+            if args.execute and args.as_of:
+                raise ConfigError("--as-of is only allowed for dry runs")
+            now = parse_as_of(args.as_of) if args.as_of else utc_now()
+            roots = [settings.raw_dir, *args.copy]
+            if args.execute:
+                plans = execute_redaction(roots, now, log_dir=settings.raw_dir)
+            else:
+                plans = [p for root in roots for p in plan_redaction(root, now)]
+            print(("EXECUTED" if args.execute else "DRY RUN (nothing changed)") + f" - as of {now:%Y-%m-%dT%H:%M:%SZ}")
+            print(format_redaction(plans))
+            return 1 if any(p.state == "blocked" for p in plans) else 0
 
         if args.command == "validate-manifest":
             run_path = find_run(settings.raw_dir, args.run_id)
