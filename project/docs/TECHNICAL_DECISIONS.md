@@ -35,6 +35,7 @@ authoritative list. Superseded decisions are kept and marked, not deleted.
 | D27 | Active | Serving: SQL query files + runner + reconciliation checks |
 | D28 | Active | Filesystem errors are clean pipeline failures (exit 1) |
 | D29 | Active | Relative path settings resolve against `project/`, not the working directory |
+| D30 | Active; redaction not implemented yet | Retention in two separate phases; `zip_code` and `tags` are redacted after 14 days |
 
 ---
 
@@ -203,6 +204,8 @@ only for a deliberate rollback. Reloading the same run requires `--reprocess` (o
 command reports `skipped`).
 
 ## D21 — Raw-zone retention (implemented in Sprint 3: `cfpb-pipeline retention`)
+
+_D30 changed how this policy is executed (two phases, backup check, downstream references)._
 
 Measured: one full snapshot = 148.4 MB (235 pages, ≈ 632 B per complaint); the scope grows by
 ≈ 20k complaints per month, i.e. ≈ +12.6 MB per snapshot per month. Keeping every daily
@@ -384,3 +387,31 @@ resolved against the project directory, not the current working directory. Befor
 outside `project/` (not covered by `project/.gitignore`). Absolute paths are unchanged; the CLI
 `--db` option keeps normal shell semantics (relative to the current directory). Tests:
 `tests/test_config.py`.
+
+## D30 — Two-phase retention with a verified backup (R10)
+
+Before this, one `--execute` both compressed and deleted, with no backup check, and it could delete
+runs that DuckDB rows or Parquet exports still reference. Now:
+
+* `--execute` only compresses. Each page is checked against the manifest SHA-256 and size before
+  compression, and again by decompressing the archive, before the `.json` original is removed.
+* `--execute --delete --backup-dir DIR` only deletes, after every page has been verified in a copy
+  outside the raw zone.
+* Runs referenced by `core.complaints` (`first_loaded_run_id`, `last_changed_run_id`) or by a retained
+  Parquet export are never deleted. They may be compressed.
+* A run with invalid files stops the whole phase before anything changes. `--run-id` limits the action
+  to one run. Each page operation and each failure during execution is logged.
+
+**Open issue:** these rules conflict with the 14-day limit on `zip_code` and `tags` (proposal N4).
+Referenced runs never expire, and the backup keeps the same fields.
+
+**Decision (2026-12-03, not implemented yet): field-level redaction after 14 days.**
+* For 14 days a run keeps the unchanged API records. Expiry is calculated per run, from its own creation
+  timestamp.
+* After that, `zip_code` and `tags` are removed from its raw pages. All other fields and all records
+  stay, and the manifest hashes are regenerated.
+* The same rule applies to every retained copy: the backup, restore tests and any other copy.
+* Rejected: letting references stop blocking deletion. It would lose the raw records and leave the two
+  fields in the backups.
+
+Tests: `tests/test_retention.py`, `tests/test_retention_safety.py`.

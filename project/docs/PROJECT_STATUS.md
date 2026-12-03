@@ -1,13 +1,14 @@
 # Project Status
 
-_Last updated: 2026-12-02_
+_Last updated: 2026-12-03_
 
 ## Current stage
 **Sprint 4 (Airflow, CI, analytical SQL) — implemented and verified locally.** The Airflow DAG ran
 successfully on the real data (including one full API extraction) and failed correctly in four
 deliberate failure scenarios. The three queries and EXPLAIN were run on the real 234,917 complaints.
 The GitHub Actions workflow is **verified on GitHub**: run 46897012469 on commit `34517b7`, both
-jobs successful. Raw-data retention is dry-run only on real data.
+jobs successful. Raw-data retention: three real runs were compressed and verified as restorable
+(2026-12-02/03); no expired data has been deleted. R10 is still in progress (see below).
 
 ## Pre-release audit (2026-12-02)
 Audit before the first push (no commit or push made). Results:
@@ -62,7 +63,45 @@ Status scale: Not started → In progress → Implemented → Tested → Demonst
 | R7 | Versioned month-partitioned Parquet + CURRENT pointer | 234,917 rows / 12 partitions validated; pruning `Scanning Files: 1/12` | **Demonstrated** |
 | R8 | `sql/staging` → `sql/marts` star schema, 18 SQL model tests | Real data 18/18 (1 staging + 17 marts); deterministic rebuilds | **Demonstrated** |
 | R9 | `queries/01–03_*.sql`, `cfpb-pipeline query`, `validate-analytics` | Real outputs + EXPLAIN ANALYZE in `QUERY_RESULTS.md`; 11/11 reconciliation checks | **Demonstrated** |
-| R10 | Minimisation, no secrets, logs, error handling, README + AI disclosure, retention utility | Retention: 10 fixture tests, dry runs on real data (CLI and DAG); destructive retention never executed on real data | **In progress** (retention execution on real data not authorised/evidenced) |
+| R10 | Minimisation, no secrets, logs, error handling, README + AI disclosure, retention utility | Retention: 42 tests on temporary raw zones; real compression of 3 runs (253 pages), all verified as restorable; deletion tested on fixtures only | **In progress** (the 14-day limit on `zip_code` / `tags` is not met by the current deletion rules, see "Retention on real data") |
+
+## Retention on real data (2026-12-02/03, commit `fe1ef22`)
+Command, once per run: `cfpb-pipeline retention --execute --run-id RUN_ID` (exit 0 each time).
+
+| Run | Executed (UTC) | Pages | Original bytes | Compressed bytes |
+|---|---|---|---|---|
+| `20261201T205708Z` | 2026-12-02 20:57:56 | 3 | 161,695 | 18,135 |
+| `20261201T205722Z` | 2026-12-02 20:58:21 | 235 | 148,368,929 | 13,134,620 |
+| `20261201T235716Z` | 2026-12-03 11:17:00 | 15 | 8,859,213 | 798,500 |
+| Total | | 253 | 157,389,837 | 13,951,255 (11.3× smaller) |
+
+* **Compression and restoration:** all 253 archives decompress to the manifest SHA-256 and size and are
+  byte-identical to the backup. `retention --restore` was run on a scratch copy of the three runs; the
+  result is identical to the backup. The verified `.json` originals were replaced by `.json.gz`, as
+  designed.
+* **Unchanged:** 5/5 manifests, the DuckDB file, 27/27 files under `data/parquet`, and the protected runs
+  `20261202T085039Z` and `20261202T085659Z`. All 489 pages of the raw zone are recoverable.
+* **Backup:** a full copy from before the compression (494 files) is on a separate physical disk.
+* **Dry run afterwards:** 5 runs inspected, 0 would change.
+* **Deletion phase:** tested on fixtures only. It has never been run on real data.
+
+**Why R10 is not complete.** The proposal (N4) keeps `zip_code` and `tags` in the raw zone for 14 days
+only. The deletion rules of D30 do not achieve that:
+1. Runs referenced by `core.complaints` or a retained Parquet export are never deleted. This blocks
+   `20261201T205722Z` (233,068 records with a ZIP code) and `20261201T235716Z`.
+2. The newest full snapshot and the latest loaded run are kept whatever their age.
+3. Deletion requires a backup, and the backup holds the same fields with no expiry of its own.
+
+**Decision:** redact the two fields after 14 days, in the raw zone and in every copy (D30). Not implemented
+yet. Each run expires 14 days after its own creation time:
+
+| Run | Created (UTC) | Redaction due (UTC) |
+|---|---|---|
+| `20261201T205708Z` | 2026-12-01 20:57:08 | 2026-12-15 20:57:08 |
+| `20261201T205722Z` | 2026-12-01 20:57:22 | 2026-12-15 20:57:22 |
+| `20261201T235716Z` | 2026-12-01 23:57:16 | 2026-12-15 23:57:16 |
+| `20261202T085039Z` | 2026-12-02 08:50:39 | 2026-12-16 08:50:39 |
+| `20261202T085659Z` | 2026-12-02 08:56:59 | 2026-12-16 08:56:59 |
 
 ## Sprint 4 — what was done (2026-12-02)
 
@@ -379,8 +418,8 @@ Interrupted-run recovery at the DuckDB level: covered in Sprint 2.
 ## Known issues / remaining blockers
 1. ~~GitHub Actions has not run on GitHub.~~ Resolved: run 46897012469 on `34517b7`, both jobs
    successful (see Sprint 4 → CI).
-2. **Retention execution on real data is not authorised.** Only dry runs (CLI and the DAG task) were
-   done on the real raw zone (294 MB, 5 runs). The destructive path is tested on fixtures.
+2. **The 14-day limit on `zip_code` / `tags` is not met** by the current deletion rules, and the deletion
+   phase has not been run on real data (see "Retention on real data").
 3. Unpausing the DAG triggers an immediate full extraction (latest interval); documented in README.
 4. `airflow standalone` with SQLite is a single-user development deployment, not production.
 5. The OpenAPI spec disagrees with the live API on `size` and `date_received_max`; the code follows
@@ -391,8 +430,9 @@ Interrupted-run recovery at the DuckDB level: covered in Sprint 2.
    (staged deletion, not committed).
 
 ## Next action
-~~Commit and push → check the first GitHub Actions run~~ (done, R5 verified) → decide whether to
-authorise retention `--execute` → rehearse the demo (`docs/DEMO_PLAN.md`).
+~~Commit and push → check the first GitHub Actions run~~ (done, R5 verified) → ~~authorise
+retention compression~~ (done) → redact `zip_code` / `tags` after 14 days (R10, D30) →
+rehearse the demo (`docs/DEMO_PLAN.md`).
 
 ---
 

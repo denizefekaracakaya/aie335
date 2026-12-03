@@ -14,12 +14,12 @@ CFPB API → extract (raw JSON + manifest) → DuckDB load + dedup → quality c
         → SQL staging → star schema → analytical queries         orchestrated by Airflow, tested by GitHub Actions
 ```
 
-> **Status (2026-12-02):** all ten requirements are implemented. Verified on the real data
+> **Status (2026-12-03):** nine of the ten requirements are demonstrated. Verified on the real data
 > (234,917 complaints): extraction, idempotent loading, quality gate, Parquet, star schema, three
 > queries with EXPLAIN, and the Airflow DAG (successful and deliberately failing runs). The
-> GitHub Actions workflow has been rehearsed locally from a clean copy but has **not yet run on
-> GitHub** (nothing has been pushed). Destructive raw-data retention has only been tested on
-> fixtures. Details and evidence: [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
+> GitHub Actions workflow runs on every push and passes on GitHub. Raw-data retention has compressed
+> three real runs, verified as restorable. Requirement R10 is still in progress: `zip_code` and `tags`
+> are not yet removed after 14 days. Details and evidence: [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
 
 ## 1. Prerequisites
 * Python **3.12** (`py -3.12` on Windows)
@@ -34,7 +34,7 @@ python -m venv .venv                         # Windows: py -3.12 -m venv .venv
 source .venv/bin/activate                    # Windows Git Bash: source .venv/Scripts/activate
 pip install -r requirements/ci.txt           # exact, tested versions (runtime + pytest)
 pip install --no-deps -e .                   # installs the `cfpb-pipeline` command
-python -m pytest                             # 112 offline tests, ~35 s
+python -m pytest                             # 144 offline tests, ~40 s
 ```
 
 ## 3. Environment (optional)
@@ -127,7 +127,7 @@ build_marts → validate_analytics → retention_dry_run; daily 18:00 UTC, `catc
 * Stop: `docker compose down` (add `-v` to also delete Airflow's metadata and logs).
 
 ## 10. Testing and CI
-* `python -m pytest` — 112 tests, offline (network access is blocked in the test suite).
+* `python -m pytest` — 144 tests, offline (network access is blocked in the test suite).
 * `bash project/scripts/ci_local.sh <empty dir>` (from the repo root; needs `actionlint`, e.g.
   `pip install actionlint-py`) — validates every workflow file, then rehearses the GitHub Actions job in
   a clean copy with a fresh venv.
@@ -143,25 +143,29 @@ ZIP codes and tags (not used by the pipeline) longer than necessary (KVKK minimi
 cfpb-pipeline retention                       # DRY RUN (default): what would be compressed / deleted
 cfpb-pipeline retention --as-of 2026-12-20    # simulate a future date (dry run only)
 cfpb-pipeline retention --json                # also a one-line JSON summary (used by Airflow)
-cfpb-pipeline retention --execute             # apply — a manual, authorised operation
+cfpb-pipeline retention --estimate            # dry run with the exact space saving
+cfpb-pipeline retention --execute --run-id <RUN_ID>             # compress one run (never deletes expired runs)
+cfpb-pipeline retention --execute --delete --backup-dir <DIR>   # delete only; every page must be in the backup
 cfpb-pipeline retention --restore <RUN_ID>    # recovery: decompress a run to its exact original bytes
 ```
 Policy: successful runs older than 1 day → gzip (verified against the manifest SHA-256 before the
 original is removed, ~11× smaller); older than 14 days → page files deleted, manifest kept;
 failed/partial runs → pages deleted after 14 days. Never touched: the latest loaded run, the newest
-full snapshot, runs marked `running`. Every action is logged to `data/raw/cfpb/_retention_log.jsonl`.
-The Airflow task `retention_dry_run` only plans and reports; it cannot execute. **Status:** the
-destructive path is tested on fixtures only; it has not been executed on the real raw zone.
+full snapshot, runs marked `running`. Runs referenced by `core.complaints` or a retained Parquet export
+may be compressed but are never deleted (decision D30). Every action is logged to `data/raw/cfpb/_retention_log.jsonl`.
+The Airflow task `retention_dry_run` only plans and reports; it cannot execute. **Status:**
+compression and restoration are verified on real data; deletion is tested on fixtures only. The 14-day
+limit on `zip_code` / `tags` is not met yet: the decision is to redact both fields (D30).
 
-**Recovery:** a compressed run is restored with `--restore`; deleted pages cannot be restored
-locally, but `core.complaints` keeps every complaint ever loaded and the source can be re-extracted
+**Recovery:** a compressed run is restored with `--restore`; deleted pages must be copied
+back from the backup. Without one, `core.complaints` keeps every complaint ever loaded and the source can be re-extracted
 (`cfpb-pipeline extract`).
 
 ## 12. What is verified vs. future work
 | Verified (with evidence in `docs/`) | Not yet / future |
 |---|---|
-| Live extraction of the full scope, manifests, retries (tests) | First real GitHub Actions run (needs a push) |
-| Idempotent loads, rollback, backfill, 10 quality checks | Executing retention on real data (needs authorisation) |
+| Live extraction of the full scope, manifests, retries (tests); GitHub Actions | Redacting `zip_code` / `tags` after 14 days (R10) |
+| Idempotent loads, rollback, backfill, 10 quality checks | Running the deletion phase on real data |
 | Versioned Parquet, partition pruning, star schema, 18 model tests | Kafka (optional extra, not started) |
 | Q1–Q3 on real data, EXPLAIN, 11 reconciliation checks | Dashboard (optional) |
 | Airflow DAG: success on real data, failure + retry scenarios | Alerting beyond task logs |
