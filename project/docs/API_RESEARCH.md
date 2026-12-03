@@ -37,7 +37,7 @@ GET https://www.consumerfinance.gov/data-research/consumer-complaints/search/api
   "sub_product":"General-purpose credit card or charge card",
   "issue":"Problem with a purchase shown on your statement",
   "sub_issue":"Credit card company isn't resolving a dispute about a purchase on your statement",
-  "company":"NAVY FEDERAL CREDIT UNION","state":"VA","zip_code":"20110","timely":"Yes",
+  "company":"NAVY FEDERAL CREDIT UNION","state":"VA","zip_code":"[REDACTED_ZIP_CODE]","timely":"Yes",
   "company_response":"In progress","submitted_via":"Web","tags":null, "...":"..."},
   "sort":[1794114105000,"32206635"]}]},
  "_meta":{"license":"CC0","last_updated":"2026-11-10T12:00:00-05:00","total_record_count":19045222}}
