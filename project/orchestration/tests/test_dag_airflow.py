@@ -89,3 +89,15 @@ def test_run_cli_returns_only_small_metadata(monkeypatch, tmp_path):
     from airflow.sdk.exceptions import AirflowException
     with pytest.raises(AirflowException, match="exited with 1"):
         module.run_cli("fail")
+
+
+def test_raw_maintenance_dag_is_safe_by_default():
+    dag = DagBag(dag_folder=str(DAG_DIR)).dags["cfpb_raw_maintenance"]
+    assert dag.is_paused_upon_creation is True and dag.catchup is False and dag.max_active_runs == 1
+    assert dag.params["execute"] is False  # scheduled runs only report
+    redact, compress = dag.get_task("redact_expired"), dag.get_task("compress_raw")
+    assert compress.upstream_task_ids == {"redact_expired"} and compress.trigger_rule == "all_success"
+    for task in (redact, compress):
+        command = task.render_template(task.bash_command, {"params": {"execute": False}})
+        assert "--execute" not in command
+        assert task.render_template(task.bash_command, {"params": {"execute": True}}) == command + " --execute"

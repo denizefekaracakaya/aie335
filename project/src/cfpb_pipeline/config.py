@@ -89,6 +89,7 @@ class Settings:
     user_agent: str = f"python-requests/{requests.__version__} aie335-cfpb-pipeline/0.1"
     db_path: Path = PROJECT_ROOT / "warehouse" / "cfpb.duckdb"
     raw_dir_override: Path | None = None  # CFPB_RAW_DIR, e.g. the committed CI sample
+    raw_copies: tuple[Path, ...] = ()  # CFPB_RAW_COPIES: known copies of the raw zone (absolute, ';'-separated)
 
 
     @property
@@ -111,6 +112,7 @@ class Settings:
             max_retries=_env_int("CFPB_MAX_RETRIES", 5),
             db_path=db_path or PROJECT_ROOT / "warehouse" / "cfpb.duckdb",
             raw_dir_override=raw_dir,
+            raw_copies=tuple(Path(p.strip()) for p in os.environ.get("CFPB_RAW_COPIES", "").split(";") if p.strip()),
         )
         settings.validate()
         return settings

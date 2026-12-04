@@ -8,6 +8,7 @@ import json
 import shutil
 from datetime import datetime, timedelta, timezone
 
+import duckdb
 import pytest
 
 from cfpb_pipeline import cli, redaction
@@ -179,3 +180,59 @@ def test_cli(raw, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "utc_now", lambda: OLD_DUE)
     assert cli.main(["redact", "--execute", "--copy", str(copy)]) == 0
     assert states(raw, OLD_DUE)[OLD] == states(copy, OLD_DUE)[OLD] == "redacted"
+
+
+# The scheduled sequence: `redact` then `retention` (orchestration/dags/cfpb_raw_maintenance_dag.py) -------------
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch, raw, accepted):
+    """A raw zone whose two runs are loaded into a DuckDB file, next to a Parquet file."""
+    db, data = tmp_path / "w.duckdb", tmp_path / "data"
+    con = duckdb.connect(str(db))
+    for run_id in (OLD, NEW):  # NEW is the latest load and the newest full snapshot: never compressed
+        load_snapshot(con, run_dir(raw, run_id), TEST_SCOPE, accepted)
+    con.close()
+    (data / "parquet").mkdir(parents=True)
+    (data / "parquet" / "part.parquet").write_bytes(b"parquet")
+    monkeypatch.setenv("CFPB_RAW_DIR", str(raw))
+    monkeypatch.setenv("CFPB_DB_PATH", str(db))
+    monkeypatch.setenv("CFPB_DATA_DIR", str(data))
+    monkeypatch.setattr(cli, "utc_now", lambda: OLD_DUE + timedelta(days=1))  # both runs are due
+    return tmp_path
+
+
+def test_scheduled_sequence_changes_only_the_raw_zone_and_stays_restorable(machine, raw):
+    outside = {p: p.read_bytes() for p in machine.rglob("*") if p.is_file() and raw not in p.parents}
+    assert cli.main(["redact", "--execute"]) == 0
+    redacted = tree(run_dir(raw, OLD))
+    assert cli.main(["retention", "--execute"]) == 0
+    assert sorted(p.name for p in run_dir(raw, OLD).glob("page_*")) == [f"page_0000{n}.json.gz" for n in (1, 2, 3)]
+    assert sorted(p.name for p in run_dir(raw, NEW).glob("page_*")) == [f"page_0000{n}.json" for n in (1, 2, 3)]
+    assert cli.main(["retention", "--restore", OLD]) == 0
+    assert tree(run_dir(raw, OLD)) == redacted  # the exact redacted bytes, SHA-256 verified by the restore
+    assert len(records(run_dir(raw, OLD))) == 5
+    assert outside == {p: p.read_bytes() for p in outside}  # DuckDB and Parquet
+
+
+def test_without_execute_the_sequence_changes_nothing(machine, raw):
+    before = tree(machine)
+    assert cli.main(["redact"]) == 0 and cli.main(["retention", "--json"]) == 0
+    assert tree(machine) == before
+
+
+def test_failed_redaction_leaves_nothing_for_compression(machine, raw):
+    page = run_dir(raw, OLD) / "page_00002.json"
+    page.write_bytes(page.read_bytes().replace(b"12345", b"54321"))
+    before = tree(raw)
+    assert cli.main(["redact", "--execute"]) == 1  # the DAG stops here
+    assert cli.main(["retention", "--execute"]) == 0  # and even if it did not: nothing is compressed
+    assert tree(raw) == before
+
+
+def test_configured_copies_are_redacted_and_missing_ones_reported(machine, raw, monkeypatch, capsys):
+    copy = machine / "copy"
+    shutil.copytree(raw, copy)
+    monkeypatch.setenv("CFPB_RAW_COPIES", f"{copy};{machine / 'unplugged'}")
+    assert cli.main(["redact", "--execute"]) == 0
+    assert f"NOT REACHABLE, NOT REDACTED by this run: {machine / 'unplugged'}" in capsys.readouterr().out
+    assert set(states(copy, OLD_DUE + timedelta(days=1)).values()) == {"redacted"}

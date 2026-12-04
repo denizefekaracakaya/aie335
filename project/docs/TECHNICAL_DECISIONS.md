@@ -400,13 +400,16 @@ to, and it would leave the two fields in the backups. Now:
 * **Redaction** (`redact --execute`): 14 days after a run's own creation time, `zip_code` and `tags` are removed
   from its pages. All other fields and all records stay, and the manifest hashes are regenerated. Protected
   runs are included.
-* **Copies:** the same command handles backups and other copies (`--copy`). A redacted copy gets the same
+* **Order:** a run is compressed only after its redaction, so it stays uncompressed for its first 14 days.
+* **Automation:** the separate Airflow DAG `cfpb_raw_maintenance` (hourly, paused, report only by default), so a
+  failed or paused extraction does not delay the 14-day limit. A lock file allows one maintenance run at a time.
+* **Copies:** the same command handles backups and other copies (`CFPB_RAW_COPIES`, `--copy`). A redacted copy gets the same
   manifest as the redacted original. If any run in any copy has a problem, nothing is changed.
 * **No deletion:** the deletion phase was removed on 2026-12-03. It was never run on real data.
 
 Cost: about 13 MB per compressed full snapshot, i.e. ≈ 5 GB per year with a daily snapshot.
 
-Limits: redaction is started by hand and covers only the copies it is given. Replaced files are not securely
+Limits: the DAG cannot reach copies outside the project folder; they are redacted from the host. Replaced files are not securely
 erased from the disk.
 
 Tests: `tests/test_retention.py`, `tests/test_retention_safety.py`, `tests/test_redaction.py`.

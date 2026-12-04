@@ -34,7 +34,7 @@ python -m venv .venv                         # Windows: py -3.12 -m venv .venv
 source .venv/bin/activate                    # Windows Git Bash: source .venv/Scripts/activate
 pip install -r requirements/ci.txt           # exact, tested versions (runtime + pytest)
 pip install --no-deps -e .                   # installs the `cfpb-pipeline` command
-python -m pytest                             # 147 offline tests, ~90 s
+python -m pytest                             # 152 offline tests, ~60 s
 ```
 
 ## 3. Environment (optional)
@@ -127,7 +127,7 @@ build_marts → validate_analytics → retention_dry_run; daily 18:00 UTC, `catc
 * Stop: `docker compose down` (add `-v` to also delete Airflow's metadata and logs).
 
 ## 10. Testing and CI
-* `python -m pytest` — 147 tests, offline (network access is blocked in the test suite).
+* `python -m pytest` — 152 tests, offline (network access is blocked in the test suite).
 * `bash project/scripts/ci_local.sh <empty dir>` (from the repo root; needs `actionlint`, e.g.
   `pip install actionlint-py`) — validates every workflow file, then rehearses the GitHub Actions job in
   a clean copy with a fresh venv.
@@ -144,16 +144,20 @@ cfpb-pipeline retention                                 # DRY RUN (default): wha
 cfpb-pipeline retention --estimate                      # dry run with the exact space saving
 cfpb-pipeline retention --execute --run-id <RUN_ID>     # compress one run
 cfpb-pipeline retention --restore <RUN_ID>              # decompress a run to its exact bytes
-cfpb-pipeline redact --copy <BACKUP_DIR>                # DRY RUN: when each run is due for redaction
-cfpb-pipeline redact --copy <BACKUP_DIR> --execute      # remove the two fields from expired runs (cannot be undone)
+cfpb-pipeline redact                                    # DRY RUN: when each run is due for redaction
+cfpb-pipeline redact --execute                          # remove the two fields from expired runs (cannot be undone)
 ```
-**Compression:** successful runs older than 1 day. Each page is verified against the manifest SHA-256
+**Compression:** successful runs, only after their redaction. Each page is verified against the manifest SHA-256
 before the original is removed. The latest loaded run, the newest full snapshot and runs marked
 `running` stay uncompressed. No command deletes a run.
 
 **Redaction:** each run is due 14 days after its own creation time. All records and other fields stay, and
-the manifest hashes are regenerated. Give every copy of the raw zone with `--copy`. If any copy has a
-problem, nothing is changed. Never run it with `CFPB_RAW_DIR` pointing at the committed sample.
+the manifest hashes are regenerated. List every copy of the raw zone in `CFPB_RAW_COPIES` (`.env`). If any
+copy has a problem, nothing is changed. A copy that cannot be reached is reported and not redacted. Never run it with `CFPB_RAW_DIR` pointing at the committed sample.
+
+**Automation:** the Airflow DAG `cfpb_raw_maintenance` runs both steps every hour. It is created paused and only
+reports, unless its parameter `execute` is true. The container sees only the project folder, so run
+`cfpb-pipeline redact --execute` on the host for backups and other copies.
 
 Every action is logged to `data/raw/cfpb/_retention_log.jsonl`. The Airflow task `retention_dry_run` only
 reports. **Status:** compression and restoration are verified on real data. Redaction is tested on full

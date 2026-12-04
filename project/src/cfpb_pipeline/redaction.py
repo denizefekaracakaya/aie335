@@ -123,7 +123,9 @@ def plan_redaction(root: Path, now: datetime) -> list[RedactionPlan]:
             try:
                 manifest, target = _load_manifests(path)
                 plan.problems = _check_files(path, manifest, target)
-                if not plan.problems:
+                if manifest and manifest.redaction and not target:
+                    plan.state = "redacted"  # the hashes were just checked, so the pages are the redacted ones
+                elif not plan.problems:
                     plan.pages_to_redact = sum(redact_page(d) is not d for d in map(_read_page, _page_files(path)))
                     plan.state = "due" if plan.pages_to_redact or target else "redacted"
             except (ValueError, TypeError, KeyError, OSError, EOFError) as exc:
