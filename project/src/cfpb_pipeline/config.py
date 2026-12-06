@@ -89,7 +89,7 @@ class Settings:
     user_agent: str = f"python-requests/{requests.__version__} aie335-cfpb-pipeline/0.1"
     db_path: Path = PROJECT_ROOT / "warehouse" / "cfpb.duckdb"
     raw_dir_override: Path | None = None  # CFPB_RAW_DIR, e.g. the committed CI sample
-    raw_copies: tuple[Path, ...] = ()  # CFPB_RAW_COPIES: known copies of the raw zone (absolute, ';'-separated)
+    raw_copies: tuple[Path, ...] = ()  # CFPB_RAW_COPIES: copies of the raw zone checked by check-raw (';'-separated)
 
 
     @property

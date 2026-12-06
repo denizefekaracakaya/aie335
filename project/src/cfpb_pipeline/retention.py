@@ -1,4 +1,4 @@
-"""Raw-zone retention (R10, decisions D21 and D30): verified compression. Dry run by default.
+"""Raw-zone retention (R10, decisions D21 and D31): verified compression. Dry run by default.
 
 Retention never deletes a run. Policy per extraction run (age = now - the UTC time in its run_id):
 
@@ -7,11 +7,11 @@ Retention never deletes a run. Policy per extraction run (age = now - the UTC ti
                                      - the newest successful FULL snapshot in the raw zone
                                      - runs whose manifest says "running" (in progress, or crashed:
                                        a person must look at those)
-  successful and redacted            gzip every page (page_NNNNN.json -> page_NNNNN.json.gz)
+  successful, age > compress_after   gzip every page (page_NNNNN.json -> page_NNNNN.json.gz)
   everything else                    keep
 
-`zip_code` and `tags` are removed from every run after 14 days by `cfpb-pipeline redact` (redaction.py).
-Compression only follows a verified redaction, never precedes it.
+No field is removed and no run is deleted: the 14-day redaction of `zip_code` and `tags` (D30) was
+withdrawn by decision D31. Compression is lossless and `--restore` gives back the exact original bytes.
 
 Per page: verify the source against the manifest SHA-256 and size -> write page.json.gz.tmp
 (deterministic gzip: no name, mtime 0) -> fsync -> decompress it and check SHA-256 and size ->
@@ -33,7 +33,7 @@ import os
 import re
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .manifest import MANIFEST_NAME, RUNNING, SUCCESS, Manifest
@@ -140,9 +140,12 @@ def plan_retention(
     raw_dir: Path,
     protected_run_ids: set[str],
     now: datetime,
+    compress_after_days: int = 1,
     estimate: bool = False,
 ) -> list[RunPlan]:
     """Read-only: decide what would happen to every run. Never changes a file."""
+    if compress_after_days < 0:
+        raise RetentionError("compress_after_days must not be negative")
     runs = list_runs(raw_dir)
     newest_full = max((m.run_id for _, m in runs if m.status == SUCCESS and m.snapshot_type == "full"), default=None)
 
@@ -161,14 +164,12 @@ def plan_retention(
             plan.reason = " + ".join(plan.protection)
         elif m.status == RUNNING:
             plan.reason = "manifest says running (in progress or crashed); never touched automatically"
-        elif m.status == SUCCESS:
+        elif m.status == SUCCESS and age > compress_after_days:
             plan.files = [p.name for p in page_files if not p.name.endswith(".json.gz")]
-            if not plan.files:
-                plan.reason = "already compressed"
-            elif m.redaction:
-                plan.decision, plan.reason = "compress", "redacted"
+            if plan.files:
+                plan.decision, plan.reason = "compress", f"success, older than {compress_after_days} day(s)"
             else:
-                plan.reason, plan.files = "waits for redaction", []
+                plan.reason = "already compressed"
         else:
             plan.reason = f"{m.status}, kept as it is"
         plan.bytes = sum((path / f).stat().st_size for f in plan.files)
@@ -389,6 +390,10 @@ def format_plan(plans: list[RunPlan]) -> str:
     act = [p for p in plans if p.decision != "keep"]
     lines.append(f"{len(act)} run(s) would change, {sum(p.bytes for p in act) / 1e6:.1f} MB affected")
     return "\n".join(lines)
+
+
+def cutoff(now: datetime, compress_after_days: int) -> str:
+    return f"gzip runs started before {now - timedelta(days=compress_after_days):%Y-%m-%dT%H:%M:%SZ}"
 
 
 def plans_as_dicts(plans: list[RunPlan]) -> list[dict]:

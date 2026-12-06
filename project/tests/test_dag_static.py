@@ -63,6 +63,15 @@ def test_retention_is_dry_run_only():
     assert "dry_run" in body
 
 
+def test_maintenance_dag_cannot_change_data():
+    """D31 withdrew the 14-day redaction; the maintenance DAG only reports (no --execute, no redact)."""
+    src = (DAG_FILE.parent / "cfpb_raw_maintenance_dag.py").read_text(encoding="utf-8")
+    code = ast.unparse(ast.parse(src))  # without the docstring's prose
+    code = code[code.index("import"):]
+    assert "--execute" not in code and "redact" not in code and "Param" not in code
+    assert "check-raw --json" in code and "retention --json" in code
+
+
 def test_dag_does_not_import_pipeline_code():
     """Pipeline logic runs through the CLI in its own venv; the DAG must not duplicate or import it."""
     imports = [ast.unparse(n) for n in ast.walk(tree()) if isinstance(n, (ast.Import, ast.ImportFrom))]

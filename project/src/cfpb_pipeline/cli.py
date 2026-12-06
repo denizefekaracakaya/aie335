@@ -1,7 +1,7 @@
 """Command-line entry point: `cfpb-pipeline <command>` or `python -m cfpb_pipeline <command>`.
 
 Commands: extract, validate-manifest, db-init, load, quality, export, build-models, query,
-validate-analytics, retention, redact, stats. Summary lines are printed as `status: key=value ...` so an
+validate-analytics, retention, check-raw, stats. Summary lines are printed as `status: key=value ...` so an
 orchestrator can read small metadata from the last line of stdout.
 Exit codes: 0 success, 1 pipeline failure (extraction, load or a data quality check), 2 invalid
 arguments or configuration.
@@ -26,9 +26,9 @@ from .extraction import ExtractionError, extract_snapshot
 from .quality import AcceptedValues, QualityError
 from .models import ModelError, build_models
 from .parquet import ExportError, export_parquet
-from .redaction import execute_redaction, format_redaction, plan_redaction
-from .retention import (RetentionError, execute_plan, format_plan, maintenance_lock, parse_as_of, plan_retention,
-                        protected_from_db, restore_run, summarize, utc_now)
+from .integrity import check_raw, format_report
+from .retention import (RetentionError, cutoff, execute_plan, format_plan, maintenance_lock, parse_as_of,
+                        plan_retention, protected_from_db, restore_run, summarize, utc_now)
 from .serving import AnalyticsError, explain, format_table, resolve_query, run_query, run_validation
 from .snapshot import LoadError, check_core, find_run, load_snapshot, stats, validate_manifest
 
@@ -92,15 +92,22 @@ def build_parser() -> argparse.ArgumentParser:
                      help="act only on this run (repeatable); every other run is kept as it is")
     ret.add_argument("--estimate", action="store_true",
                      help="dry run: compute the exact gzip size of every page to report the space saving")
+    ret.add_argument("--compress-after-days", type=int, default=1)
     ret.add_argument("--as-of", help="evaluate the policy as of this UTC date/time (dry-run simulation)")
     ret.add_argument("--restore", metavar="RUN_ID", help="decompress a compressed run back to its original bytes")
     ret.add_argument("--json", action="store_true", help="also print a one-line JSON summary (for Airflow)")
 
-    red = sub.add_parser("redact", help="remove zip_code and tags from runs older than 14 days: DRY RUN unless --execute")
-    red.add_argument("--execute", action="store_true", help="rewrite the expired pages (cannot be undone)")
-    red.add_argument("--copy", action="append", type=Path, default=[], metavar="DIR",
-                     help="also handle this copy of the raw zone, besides those in CFPB_RAW_COPIES (repeatable)")
-    red.add_argument("--as-of", help="evaluate the expiry as of this UTC date/time (dry run only)")
+    chk = sub.add_parser("check-raw", help="read-only: verify the raw zone and its copies (SHA-256), ingestion "
+                                           "freshness and free disk space; exit 1 on any problem")
+    chk.add_argument("--copy", action="append", type=Path, default=[], metavar="DIR",
+                     help="also check this copy of the raw zone, besides those in CFPB_RAW_COPIES (repeatable)")
+    chk.add_argument("--require-copies", action="store_true", help="an unreachable copy is a problem, not a note")
+    chk.add_argument("--max-age-hours", type=float, default=26,
+                     help="newest successful extraction must be younger than this (default 26)")
+    chk.add_argument("--min-free-gb", type=float, default=5, help="free disk space required (default 5 GB)")
+    chk.add_argument("--json", action="store_true", help="also print a one-line JSON summary (for Airflow)")
+    chk.add_argument("--log", type=Path, metavar="FILE",
+                     help="also append the report and any error to FILE (for a scheduled task without a console)")
 
     st = sub.add_parser("stats", help="show table counts and recent load attempts")
     st.add_argument("--limit", type=int, default=10)
@@ -118,6 +125,11 @@ def main(argv: list[str] | None = None) -> int:
         datefmt="%Y-%m-%dT%H:%M:%S",
     )
     log = logging.getLogger("cfpb_pipeline")
+    log_file = getattr(args, "log", None)
+    if log_file:
+        handler = logging.FileHandler(log_file, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s"))
+        logging.getLogger().addHandler(handler)
     try:
         settings = Settings.from_env()
         if args.db:
@@ -145,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ConfigError("--as-of is only allowed for dry runs")
             now = parse_as_of(args.as_of) if args.as_of else utc_now()
             protected = protected_from_db(settings.db_path)
-            plans = plan_retention(settings.raw_dir, protected, now,
+            plans = plan_retention(settings.raw_dir, protected, now, args.compress_after_days,
                                    estimate=args.estimate and not args.execute)
             if args.only_runs:
                 unknown = set(args.only_runs) - {p.run_id for p in plans}
@@ -159,7 +171,9 @@ def main(argv: list[str] | None = None) -> int:
             # All protected runs (latest DuckDB load + newest full snapshot), not only the DB one.
             print(("EXECUTING" if args.execute else "DRY RUN (nothing changed; add --execute to apply)")
                   + f" - policy as of {now:%Y-%m-%dT%H:%M:%SZ}, "
+                  f"compress after {args.compress_after_days} day(s), "
                   f"protected: {summary['protected_runs'] or 'none'}")
+            print(f"cutoff: {cutoff(now, args.compress_after_days)}")
             print(format_plan(plans))
             if summary["bytes_saved_estimate"] is not None:
                 print(f"estimated space saving: {summary['bytes_saved_estimate']} bytes")
@@ -171,22 +185,18 @@ def main(argv: list[str] | None = None) -> int:
                                  sort_keys=True))
             return 0
 
-        if args.command == "redact":
-            if args.execute and args.as_of:
-                raise ConfigError("--as-of is only allowed for dry runs")
-            now = parse_as_of(args.as_of) if args.as_of else utc_now()
-            unreachable = [c for c in settings.raw_copies if not c.is_dir()]
-            roots = [settings.raw_dir, *args.copy, *(c for c in settings.raw_copies if c not in unreachable)]
-            if args.execute:
-                with maintenance_lock(settings.raw_dir):
-                    plans = execute_redaction(roots, now, log_dir=settings.raw_dir)
-            else:
-                plans = [p for root in roots for p in plan_redaction(root, now)]
-            print(("EXECUTED" if args.execute else "DRY RUN (nothing changed)") + f" - as of {now:%Y-%m-%dT%H:%M:%SZ}")
-            print(format_redaction(plans))
-            for c in unreachable:
-                print(f"NOT REACHABLE, NOT REDACTED by this run: {c}")
-            return 1 if any(p.state == "blocked" for p in plans) else 0
+        if args.command == "check-raw":
+            result = check_raw(settings.raw_dir, [*args.copy, *settings.raw_copies], utc_now(),
+                               max_age_hours=args.max_age_hours, min_free_gb=args.min_free_gb,
+                               require_copies=args.require_copies)
+            print(format_report(result))
+            if args.log:
+                with args.log.open("a", encoding="utf-8") as fh:
+                    fh.write(f"==== check-raw {'OK' if result['ok'] else 'FAILED (exit 1)'}\n"
+                             f"{format_report(result)}\n")
+            if args.json:
+                print(json.dumps(result, sort_keys=True, default=str))
+            return 0 if result["ok"] else 1
 
         if args.command == "validate-manifest":
             run_path = find_run(settings.raw_dir, args.run_id)

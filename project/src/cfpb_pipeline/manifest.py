@@ -67,7 +67,9 @@ class Manifest:
     source_meta: dict[str, Any] = field(default_factory=dict)
     pages: list[PageRecord] = field(default_factory=list)
     error: str | None = None
-    redaction: dict[str, Any] | None = None  # set when expired fields were removed (redaction.py)
+    # Kept only so manifests written under the withdrawn 14-day redaction (D30, see D31) stay readable;
+    # nothing sets it any more.
+    redaction: dict[str, Any] | None = None
 
     def to_json_bytes(self) -> bytes:
         return (json.dumps(asdict(self), indent=2, ensure_ascii=False) + "\n").encode("utf-8")

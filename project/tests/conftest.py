@@ -211,12 +211,3 @@ def _hermetic_settings(monkeypatch):
         if name.startswith("CFPB_"):
             monkeypatch.delenv(name)
     monkeypatch.setattr(config, "load_dotenv", lambda path: None)
-
-
-def mark_redacted(raw_dir: _Path) -> None:
-    """Pretend every successful run was already redacted: only then may retention compress it."""
-    for path in raw_dir.glob("*/run_id=*/manifest.json"):
-        m = Manifest.read(path)
-        if m.status == "success":
-            m.redaction = {"fields": ["zip_code", "tags"]}
-            m.write(path.parent)

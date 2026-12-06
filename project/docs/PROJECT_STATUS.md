@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-12-03_
+_Last updated: 2026-12-06_
 
 ## Current stage
 **Sprint 4 (Airflow, CI, analytical SQL) — implemented and verified locally.** The Airflow DAG ran
@@ -63,7 +63,7 @@ Status scale: Not started → In progress → Implemented → Tested → Demonst
 | R7 | Versioned month-partitioned Parquet + CURRENT pointer | 234,917 rows / 12 partitions validated; pruning `Scanning Files: 1/12` | **Demonstrated** |
 | R8 | `sql/staging` → `sql/marts` star schema, 18 SQL model tests | Real data 18/18 (1 staging + 17 marts); deterministic rebuilds | **Demonstrated** |
 | R9 | `queries/01–03_*.sql`, `cfpb-pipeline query`, `validate-analytics` | Real outputs + EXPLAIN ANALYZE in `QUERY_RESULTS.md`; 11/11 reconciliation checks | **Demonstrated** |
-| R10 | Minimisation, no secrets, logs, error handling, README + AI disclosure, retention utility | 45 retention and redaction tests; real compression of 3 runs (253 pages), all verified as restorable; redaction rehearsed on full copies | **In progress** (redaction of `zip_code` / `tags` on real data is due from 2026-12-15, see "Retention on real data") |
+| R10 | Minimisation, no secrets, logs, error handling, README + AI disclosure, retention utility, read-only integrity monitoring | Retention, integrity and DAG tests (see "Policy change D31"); real compression of 3 runs (253 pages), all verified as restorable; `check-raw` verified all 489 pages of the raw zone and of the D: backup and the 253 pages of each restore copy on 2026-12-06 | **Demonstrated** (the 14-day redaction was withdrawn by D31; the raw zone's fate after the evaluation is an open decision) |
 
 ## Retention on real data (2026-12-02/03, commit `fe1ef22`)
 Command, once per run: `cfpb-pipeline retention --execute --run-id RUN_ID` (exit 0 each time).
@@ -87,20 +87,41 @@ Command, once per run: `cfpb-pipeline retention --execute --run-id RUN_ID` (exit
 **Deletion was removed (D30).** No command can delete a raw run any more. The deletion phase was never run on
 real data.
 
-**Redaction of `zip_code` and `tags` (D30): implemented, not yet due on real data.** It was rehearsed on
-isolated full copies of the raw zone, the backup and the restore-test copies, with a simulated date of
-2026-12-17. All 1,484 pages matched the originals except for the two fields. The redacted snapshots loaded
-into a copy of DuckDB with 0 of 234,917 rows changed. DuckDB and Parquet have no such columns.
+**Redaction of `zip_code` and `tags` (D30): withdrawn on 2026-12-06 (D31), never run on real data.** It had
+only been rehearsed on isolated copies. The real raw zone, the D: backup and the restore copies were never
+redacted, so nothing had to be restored.
 
-R10 stays in progress until the redaction has run on the real raw zone and on every copy:
+## Daily ingestion reactivated (2026-12-06)
+`cfpb_complaint_pipeline` was unpaused at 2026-12-06 18:00:55 UTC. One DagRun,
+`scheduled__2026-12-06T18:00:00+00:00`, ran from 18:00:58 to 18:14:40 UTC: **success**, all 9 tasks.
 
-| Run | Created (UTC) | Redaction due (UTC) |
+| Step | Result |
+|---|---|
+| `extract_snapshot`, attempt 1 | raw run `20261206T180101Z` **failed** at page 55: a read timeout, then HTTP 503 five times from the CFPB API (6 attempts). Its manifest says `failed` with the error; its 54 pages are kept and never loaded |
+| `extract_snapshot`, attempt 2 (Airflow task retry) | raw run `20261206T180622Z` **success**: full snapshot 2025-12-01..2026-12-05, 240 pages, 239,888 records = 239,888 reported by the API (`count_match`), 241 requests (1 retried), 151.5 MB, 454 s |
+| `load_duckdb` | staged 239,888 → inserted 5,076, updated 2,180, unchanged 232,632, absent from snapshot 105 (kept, D18); `core.complaints` 234,917 → **239,993** rows, all distinct; newest `date_received` 2026-12-05 22:58:02 |
+| quality, export, staging, marts, analytics, retention dry run | success; Parquet `20261206T181420513828Z-204f43654fc4`: 239,993 rows, 13 month partitions, same schema |
+
+* The export kept two Parquet versions and removed the oldest (`20261202T001818505757Z-…`), as designed
+  (D22). It and the database as they were before the run are in
+  `D:\aie335-raw-backup\pre-reactivation-20261206\` (28 files, SHA-256 verified after the run).
+* The 1,499 earlier files of the raw zone, the D: backup and the restore copies are unchanged (SHA-256).
+* `check-raw --require-copies` after the run: OK, 783 pages of the raw zone verified; the new run is not yet
+  in the D: backup (a note, not an error). Next run: 2026-12-07 18:00 UTC.
+
+## Policy change D31 (2026-12-06): 14-day redaction withdrawn
+Decided by the project owner so that daily ingestion can resume; see `TECHNICAL_DECISIONS.md` D31. It
+departs from the proposal's requirement N4 (14 days for `zip_code`/`tags` in the raw zone).
+
+| Area | Before (D30) | Now (D31) |
 |---|---|---|
-| `20261201T205708Z` | 2026-12-01 20:57:08 | 2026-12-15 20:57:08 |
-| `20261201T205722Z` | 2026-12-01 20:57:22 | 2026-12-15 20:57:22 |
-| `20261201T235716Z` | 2026-12-01 23:57:16 | 2026-12-15 23:57:16 |
-| `20261202T085039Z` | 2026-12-02 08:50:39 | 2026-12-16 08:50:39 |
-| `20261202T085659Z` | 2026-12-02 08:56:59 | 2026-12-16 08:56:59 |
+| CLI | `redact` (dry run / `--execute`) | removed; new read-only `check-raw` |
+| `cfpb_raw_maintenance` | `redact_expired` → `compress_raw`, parameter `execute` (default false) | `check_raw` and `retention_report`, independent, no parameters, read only |
+| Compression | only after redaction | successful unprotected runs older than 1 day, only by hand (`retention --execute`) |
+| Windows task | `redact` (dry run), daily 12:00 | `check-raw --require-copies` with `pythonw` (no console window, real exit code), daily 12:00 |
+| Raw data | — | unchanged: all 1,527 baseline files (raw zone, D: backup, restore copies, DuckDB, Parquet) match their SHA-256 of 2026-12-04 |
+
+Open decision: what happens to the raw zone and its copies after the evaluation.
 
 ## Sprint 4 — what was done (2026-12-02)
 
@@ -417,9 +438,12 @@ Interrupted-run recovery at the DuckDB level: covered in Sprint 2.
 ## Known issues / remaining blockers
 1. ~~GitHub Actions has not run on GitHub.~~ Resolved: run 46897012469 on `34517b7`, both jobs
    successful (see Sprint 4 → CI).
-2. **`zip_code` / `tags` must be redacted by hand** in the raw zone and every copy from 2026-12-15 (see
-   "Retention on real data").
-3. Unpausing the DAG triggers an immediate full extraction (latest interval); documented in README.
+2. ~~`zip_code` / `tags` must be redacted by hand from 2026-12-15~~: withdrawn by D31 (2026-12-06). The raw
+   zone keeps both fields until the owner decides otherwise after the evaluation.
+3. Unpausing the DAG triggers an immediate run of the latest missed interval (Airflow 3.4,
+   `catchup=False`, verified 2026-12-06). It was therefore unpaused at 18:00:55 UTC, after Airflow showed
+   2026-12-06 18:00 as the next run: exactly one DagRun was created (no run for 2026-12-05). Inside it the
+   `extract_snapshot` task needed its retry (see "Daily ingestion reactivated"), so there are two raw runs.
 4. `airflow standalone` with SQLite is a single-user development deployment, not production.
 5. The OpenAPI spec disagrees with the live API on `size` and `date_received_max`; the code follows
    measured behaviour and checks the window on every load.
@@ -430,8 +454,8 @@ Interrupted-run recovery at the DuckDB level: covered in Sprint 2.
 
 ## Next action
 ~~Commit and push → check the first GitHub Actions run~~ (done, R5 verified) → ~~authorise
-retention compression~~ (done) → run `cfpb-pipeline redact` from 2026-12-15 (R10, D30) →
-rehearse the demo (`docs/DEMO_PLAN.md`).
+retention compression~~ (done) → ~~run `cfpb-pipeline redact` from 2026-12-15~~ (withdrawn, D31) → daily ingestion reactivated
+2026-12-06 → watch `check_raw` and the daily runs → rehearse the demo (`docs/DEMO_PLAN.md`).
 
 ---
 

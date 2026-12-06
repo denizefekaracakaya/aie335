@@ -15,7 +15,7 @@ from cfpb_pipeline.retention import (LOG_NAME, RetentionError, compress_run, exe
 from cfpb_pipeline.manifest import Manifest
 from cfpb_pipeline.snapshot import LoadError, load_snapshot
 
-from conftest import TEST_SCOPE, complaint, mark_redacted, write_run
+from conftest import TEST_SCOPE, complaint, write_run
 
 NOW = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
 RECS = [complaint(i, day=1 + i) for i in range(5)]  # 3 pages of page_size 2
@@ -36,7 +36,6 @@ def raw(tmp_path):
     write_run(raw, "20261225T000000Z", RECS, window=("2026-11-02", "2026-11-08"))  # backfill, 6.5 d: compress
     write_run(raw, "20261231T000000Z", RECS)                      # 0.5 days, newest full: protected
     write_run(raw, "20261101T000000Z", RECS, status="running")    # stale "running": never touched
-    mark_redacted(raw)
     return raw
 
 
@@ -135,14 +134,18 @@ def test_restore_detects_corruption(raw):
     assert not (run / "page_00001.json").exists()
 
 
-def test_a_run_is_not_compressed_before_its_redaction(tmp_path):
+def test_invalid_policy_rejected(raw):
+    with pytest.raises(RetentionError):
+        plan_retention(raw, set(), NOW, compress_after_days=-1)
+
+
+def test_compression_does_not_wait_for_any_redaction(tmp_path):
+    """D31 withdrew the 14-day redaction: a successful run older than a day is compressed as it is."""
     raw = tmp_path / "raw"
     write_run(raw, "20261201T000000Z", RECS)
     write_run(raw, "20261231T000000Z", RECS)
-    plans = plan_retention(raw, set(), NOW)
-    assert (plans[0].decision, plans[0].reason) == ("keep", "waits for redaction")
-    mark_redacted(raw)
-    assert plan_retention(raw, set(), NOW)[0].decision == "compress"
+    plan = plan_retention(raw, set(), NOW)[0]
+    assert (plan.decision, plan.reason) == ("compress", "success, older than 1 day(s)")
 
 
 def test_only_one_maintenance_run_at_a_time(raw):

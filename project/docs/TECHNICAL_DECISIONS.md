@@ -35,7 +35,8 @@ authoritative list. Superseded decisions are kept and marked, not deleted.
 | D27 | Active | Serving: SQL query files + runner + reconciliation checks |
 | D28 | Active | Filesystem errors are clean pipeline failures (exit 1) |
 | D29 | Active | Relative path settings resolve against `project/`, not the working directory |
-| D30 | Active | Raw runs are compressed and never deleted; `zip_code` and `tags` are redacted after 14 days |
+| D30 | **Redaction withdrawn by D31**; no-deletion still active | Raw runs are compressed and never deleted; `zip_code` and `tags` are redacted after 14 days |
+| D31 | Active | 14-day redaction withdrawn; raw data kept for the project's evaluation; read-only integrity monitoring |
 
 ---
 
@@ -390,6 +391,9 @@ outside `project/` (not covered by `project/.gitignore`). Absolute paths are unc
 
 ## D30 — Compress raw runs, redact `zip_code` / `tags` after 14 days, never delete (R10)
 
+_The 14-day redaction, the redaction-before-compression order and the maintenance automation below were
+withdrawn by D31 (2026-12-06). "No deletion" and verified compression still apply._
+
 Proposal requirement N4 allows `zip_code` and `tags` in the raw zone for 14 days only. D21 planned to delete
 whole runs after 14 days. That would lose raw records that `core.complaints` and the Parquet exports refer
 to, and it would leave the two fields in the backups. Now:
@@ -413,3 +417,46 @@ Limits: the DAG cannot reach copies outside the project folder; they are redacte
 erased from the disk.
 
 Tests: `tests/test_retention.py`, `tests/test_retention_safety.py`, `tests/test_redaction.py`.
+
+## D31 — Withdraw the 14-day redaction; keep raw data for the evaluation; monitor read-only (R10, 2026-12-06)
+
+**Decision of the project owner (2026-12-06).** The project-defined 14-day field-level redaction of
+`zip_code` and `tags` (D30) is withdrawn, so that daily ingestion can resume without a deadline-driven
+operation on the raw data in the last two weeks before submission. This changes a rule this project set
+for itself; no external legal or contractual requirement for it was found in the repository. It does
+depart from the proposal's requirement N4 (14 days for these two fields in the raw zone), which is stated
+here openly rather than hidden.
+
+What changed:
+
+* **Code:** `cfpb-pipeline redact` and `redaction.py` are removed; no command, DAG or scheduled task can
+  remove `zip_code` or `tags` any more. The manifest field `redaction` stays readable only so that
+  manifests written in the D30 rehearsals can still be read; nothing sets it.
+* **Compression** no longer waits for a redaction: as before D30, a successful, unprotected run older than
+  one day may be compressed by `retention --execute`, which is run by a person, never by a DAG. It is
+  lossless and verified (`retention --restore` gives back the exact bytes).
+* **`cfpb_raw_maintenance`** has no `execute` parameter and no redaction task. It runs two read-only tasks
+  every hour: `check_raw` (`cfpb-pipeline check-raw`) and `retention_report` (dry run).
+* **`check-raw`** (new, `integrity.py`): hashes every page of every run against its manifest, compares the
+  copies listed in `CFPB_RAW_COPIES` with the raw zone, and fails (exit 1) on a damaged or missing page, a
+  stuck run, an ingestion older than 26 h, or less than 5 GB of free disk space. A copy without manifests
+  (a restore test) is checked page by page against the raw zone's manifest.
+* **Windows task "AIE335 raw copies report"** runs `check-raw --require-copies` daily for the copies the
+  container cannot see (D: backup, restore copies), without a console window, so that its exit code
+  ("Last Result") is the real result.
+
+What was preserved: every raw run, the D: backup, the restore copies, the retention log, DuckDB and the
+Parquet exports. Redaction was never executed on real data (only on isolated rehearsal copies), so no
+field had been removed and nothing needs to be restored.
+
+What still protects the data: `zip_code`, `tags` and `company_public_response` never reach DuckDB, Parquet
+or the marts (D9); the committed CI sample has them removed; the raw zone, backups, `.env` and logs are
+git-ignored; there are no secrets (the API has none); no run is ever deleted automatically.
+
+Lifecycle now: raw data is kept for the duration of the project and its evaluation. No automatic deletion
+or field removal happens. **Open decision:** what happens to the raw zone and its copies after the
+evaluation (delete, redact or keep) must be decided explicitly by the project owner; until then nothing
+is removed.
+
+Tests: `tests/test_integrity.py`, `tests/test_retention.py`, `tests/test_retention_safety.py`,
+`tests/test_dag_static.py`, `orchestration/tests/test_dag_airflow.py`.

@@ -91,13 +91,14 @@ def test_run_cli_returns_only_small_metadata(monkeypatch, tmp_path):
         module.run_cli("fail")
 
 
-def test_raw_maintenance_dag_is_safe_by_default():
+def test_raw_maintenance_dag_only_reports():
+    """D31: the maintenance DAG has no redaction and no way to change data, not even by a parameter."""
     dag = DagBag(dag_folder=str(DAG_DIR)).dags["cfpb_raw_maintenance"]
     assert dag.is_paused_upon_creation is True and dag.catchup is False and dag.max_active_runs == 1
-    assert dag.params["execute"] is False  # scheduled runs only report
-    redact, compress = dag.get_task("redact_expired"), dag.get_task("compress_raw")
-    assert compress.upstream_task_ids == {"redact_expired"} and compress.trigger_rule == "all_success"
-    for task in (redact, compress):
-        command = task.render_template(task.bash_command, {"params": {"execute": False}})
-        assert "--execute" not in command
-        assert task.render_template(task.bash_command, {"params": {"execute": True}}) == command + " --execute"
+    assert dict(dag.params) == {}
+    assert sorted(dag.task_ids) == ["check_raw", "retention_report"]
+    for task in dag.tasks:
+        assert not task.upstream_task_ids  # independent: a stale ingestion does not hide the report
+        assert "--execute" not in task.bash_command and "redact" not in task.bash_command
+    assert dag.get_task("check_raw").bash_command.endswith("check-raw --json")
+    assert dag.get_task("retention_report").bash_command.endswith("retention --json")

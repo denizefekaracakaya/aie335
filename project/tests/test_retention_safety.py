@@ -21,7 +21,7 @@ from cfpb_pipeline.manifest import Manifest
 from cfpb_pipeline.retention import (LOG_NAME, RetentionError, compress_run, execute_plan, gzip_size,
                                      plan_retention, restore_run, summarize)
 
-from conftest import complaint, mark_redacted, write_run
+from conftest import complaint, write_run
 
 NOW = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
 RECS = [complaint(i, day=1 + i) for i in range(5)]  # 3 pages of page_size 2
@@ -59,7 +59,6 @@ def raw(tmp_path):
     write_run(raw, "20261231T000000Z", RECS)                    # newest full snapshot: protected
     (raw / "extract_date=2026-12-26" / "run_id=20261226T000000Z").mkdir(parents=True)
     (raw / "extract_date=2026-12-26" / "run_id=20261226T000000Z" / "page_00001.json").write_bytes(b"{}")
-    mark_redacted(raw)
     return raw
 
 
@@ -295,10 +294,11 @@ def test_cli_has_no_delete_option(cli_env):
     assert tree(cli_env) == before
 
 
-def test_cli_dry_run_reports_protection_and_saving(cli_env, capsys):
+def test_cli_dry_run_reports_cutoff_protection_and_saving(cli_env, capsys):
     before = tree(cli_env)
     assert cli.main(["retention", "--as-of", "2026-12-31", "--estimate", "--json"]) == 0
     out = capsys.readouterr().out
+    assert "cutoff: gzip runs started before 2026-12-30T00:00:00Z" in out
     assert "PROTECTED: newest successful full snapshot" in out
     assert "INVALID: manifest.json missing or unreadable" in out
     assert "estimated space saving:" in out

@@ -38,7 +38,7 @@ and `_meta.last_updated` for licence and freshness); never loaded into analytica
 
 | Layer | Contents |
 |---|---|
-| Raw zone (`data/raw/`) | Exact API responses including `zip_code` and `tags` (retention: decision D21) |
+| Raw zone (`data/raw/`) | Exact API responses including `zip_code` and `tags`; kept for the project's duration, compressible, never deleted or redacted automatically (decisions D21, D31) |
 | Manifest | Run metadata, query parameters, per-page checksums, counts, `_meta` subset (licence, freshness flags) |
 | DuckDB `core.complaints` | Only the 12 fields marked **Keep** (dates parsed to UTC `TIMESTAMP`), plus the columns below |
 | Parquet (`data/parquet/complaints`) | The 12 kept fields + `content_hash`; `received_month` as hive partition |

@@ -60,4 +60,5 @@ print("quality exit code on corrupted data:", code)
 sys.exit(0 if code == 1 else 1)
 EOF
 cfpb-pipeline retention --json
+cfpb-pipeline check-raw --max-age-hours 1000000 --min-free-gb 0 --json
 echo "LOCAL CI REHEARSAL PASSED"

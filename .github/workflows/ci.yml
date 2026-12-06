@@ -98,6 +98,9 @@ jobs:
       - name: Retention dry run on the sample (never --execute in CI)
         run: cfpb-pipeline retention --json
 
+      - name: Raw-zone integrity check on the sample (read only; the sample is old, so no freshness limit)
+        run: cfpb-pipeline check-raw --max-age-hours 1000000 --min-free-gb 0 --json
+
   airflow-dag:
     name: Airflow DAG import + graph tests
     runs-on: ubuntu-24.04
