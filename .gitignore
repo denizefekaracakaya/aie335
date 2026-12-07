@@ -17,3 +17,6 @@ lab04/*.log
 lab04/checkpoint.json
 lab07/logs/
 lab07/classicmodels.sql
+lab06/raw/
+lab06/lake/
+lab06/experiments/
