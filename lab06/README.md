@@ -2,7 +2,7 @@
 
 | Folder / file | What it is |
 |---|---|
-| `AIE 335 Lab06 Document.ipynb` | the lab, run from top to bottom (Parts A-E, G) |
+| `AIE 335 Lab06 Document.ipynb` | the lab, run from top to bottom (Parts A-E, G; Part F was done in Databricks) |
 | `extract.py` | Lab 02's extractor, copied: today's raw pages of carts, products and users |
 | `raw/`, `lake/`, `.env` | data and settings, kept out of git (the code rebuilds them) |
 
@@ -24,7 +24,18 @@
   new column `stock`, `schema_mode="merge"` (version 2, 197 rows, old rows `NaN`). Version 0 still
   had the old laptop prices (1999.99, …). History: `0 WRITE`, `1 UPDATE category = 'laptops'`,
   `2 WRITE`; three JSON files in `_delta_log/`.
-- **F** (Databricks, in the browser): not recorded here.
+- **F** (Databricks Free Edition, in the browser): `products.parquet` (194 products, written from
+  today's raw pages) uploaded to the volume `lab06`; the Delta table `products` created from it with
+  `read_files`, the laptops updated by 10 %. `VERSION AS OF 0` still returned the old laptop prices,
+  the same as version 0 in E4:
+
+  | title | price |
+  |---|---|
+  | Apple MacBook Pro 14 Inch Space Grey | 1999.99 |
+  | Asus Zenbook Pro Dual Screen Laptop | 1799.99 |
+  | Huawei Matebook X Pro | 1399.99 |
+  | Lenovo Yoga 920 | 1099.99 |
+  | New DELL XPS 13 9300 Laptop | 1499.99 |
 
 ## Answers
 
