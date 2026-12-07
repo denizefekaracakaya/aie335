@@ -26,8 +26,19 @@
   `2 WRITE`; three JSON files in `_delta_log/`.
 - **F** (Databricks Free Edition, in the browser): `products.parquet` (194 products, written from
   today's raw pages) uploaded to the volume `lab06`; the Delta table `products` created from it with
-  `read_files`, the laptops updated by 10 %. `VERSION AS OF 0` still returned the old laptop prices,
-  the same as version 0 in E4:
+  `read_files`: 194 products in **24 categories** (kitchen-accessories 30, groceries 27,
+  sports-accessories 17, smartphones 16, mobile-accessories 14, …, skin-care / tablets /
+  womens-jewellery 3; laptops 5). Then the laptops were updated by 10 %.
+  `DESCRIBE HISTORY products` listed, newest first:
+
+  | version | operation | operationParameters (part) |
+  |---|---|---|
+  | 1 | `UPDATE` | `predicate: (category = laptops)` |
+  | 0 | `CREATE TABLE AS SELECT` | managed table, `delta.parquet.compression.codec: zstd`, `delta.enableDeletionVectors: true` |
+
+  Databricks chose **zstd** for the table's Parquet files on its own, the codec D2 pointed to. With
+  deletion vectors on, an `UPDATE` marks the old rows as deleted instead of rewriting their file.
+  `VERSION AS OF 0` still returned the old laptop prices, the same as version 0 in E4:
 
   | title | price |
   |---|---|
